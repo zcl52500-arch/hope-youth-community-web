@@ -206,3 +206,12 @@ main > section, main > div { max-width: 56rem; }
 .profile-directory { display: grid; max-width: 42rem; margin-block: 1rem; }
 .profile-row { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: .5rem .8rem; border-bottom: 1px solid var(--line); background: white; text-decoration: none; }
 .profile-row::after { content: '›'; color: var(--blue-ink); }
+#content { width: min(100%, 56rem); margin-inline: auto; }
+.action-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+.action-tabs button { min-height: 44px; padding: .45rem .15rem; }
+.action-card h3 { margin-block: .25rem .5rem; }
+.action-card-bottom { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .35rem; }
+.action-card-bottom .buttons { gap: .35rem; }
+.action-attributes { margin-inline-start: auto; font-size: .78rem; color: var(--muted); }
+#message.toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100% - 2rem); padding: .45rem .75rem; color: white; background: var(--ink); border-radius: var(--radius-control); }
+@media (max-width: 650px) { #message.toast { bottom: calc(4rem + env(safe-area-inset-bottom)); } }

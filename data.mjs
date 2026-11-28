@@ -1,3 +1,4 @@
+import {actionState, requireRecruitment} from './action-state.mjs';
 import {createOfferService} from './connections.mjs';
 import {createPracticeService, canSeeAction, pendingInvite} from './practice.mjs';
 import {createMessageService, notify} from './messages.mjs';
@@ -69,9 +70,10 @@ function actionView(action, actor, label) {
   const membership = action.members[actor];
   const mine = action.creator === actor;
   return {
-    id, title, summary, kind, mode, created_at, status: action.micro?.status || 'idea', micro: !!action.micro,
+    id, title, summary, kind, mode, created_at, ...actionState(action), archived: Boolean(action.archivedBy?.[actor]),
+    canWithdraw: mine && !Object.entries(action.members).some(([id, row]) => id !== action.creator && row.status === 'active'), status: action.micro?.status || 'idea', micro: !!action.micro,
     join_mode: mode === JOIN_MODES[0] ? 'open' : 'approval',
-    owner: label(action.creator), mine, canReview: mine && mode === JOIN_MODES[1] && (!action.micro || action.micro.status === 'open'), canPost: allowed(action, actor),
+    owner: label(action.creator), mine, canReview: mine && !actionState(action).closed && (mode === JOIN_MODES[1] || Object.values(action.members).some(row => row.status === 'pending')), canPost: allowed(action, actor),
     joined: membership?.status === 'active', requested: membership?.status === 'pending',
     rejected: membership?.status === 'rejected', requestId: membership?.request_id,
     saved: !!action.reactions[actor]?.saved, interested: !!action.reactions[actor]?.interested
@@ -90,11 +92,12 @@ function nextCursor({items, cursor}) {
 }
 function matchesView(action, view) {
   switch (view) {
-    case 'discover': return !action.micro || action.status === 'open';
+    case 'discover': return !action.closed;
+    case 'archive': return action.archived;
     case 'mine': return action.mine;
     case 'participating': return action.joined;
     case 'saved': return action.saved;
-    case 'personal': return action.mine || action.joined || action.requested || action.saved;
+    case 'personal': return action.mine || action.joined || action.requested;
     default: return false;
   }
 }
@@ -134,10 +137,11 @@ export function createDemoRepository(storage = globalThis.localStorage) {
     reset() {
       storage.removeItem(STORAGE_KEY);
     },
-    listActions({view = 'discover', kind, cursor} = {}) {
+    listActions({view = 'discover', kind, cursor, query = ''} = {}) {
       const state = read();
       const items = state.actions.filter(action => canSeeAction(state, action)).map(action => actionView(action, state.actor, id => label(id, state)))
-        .filter(action => (!kind || action.kind === kind) && matchesView(action, view));
+        .filter(action => (view === 'archive' || !action.archived) && (!kind || action.kind === kind) &&
+          matchesView(action, view) && [action.title, action.summary, action.owner, action.kind].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
       return timePage(items, cursor);
     },
     getAction(id) {
@@ -169,11 +173,12 @@ export function createDemoRepository(storage = globalThis.localStorage) {
     join(id, expectedActor) {
       return write((state, actor) => {
         const action = actionById(state, id);
-        if (action.micro && action.micro.status !== 'open') throw conflict('这件事已结束或取消。');
+        if (actionState(action).closed) throw conflict('这件事已结束或取消。');
         if (pendingInvite(state, id, actor)) throw conflict('请先选择是否接受邀请。');
         if (action.creator === actor) throw conflict('不能申请自己发起的行动');
         const current = action.members[actor];
         if (current?.status === 'rejected') throw conflict('此申请未通过，暂不能再次提交');
+        if (!current) requireRecruitment(action);
         const membership = current || {
           request_id: globalThis.crypto.randomUUID(), status: action.mode === JOIN_MODES[0] ? 'active' : 'pending'
         };
@@ -208,10 +213,12 @@ export function createDemoRepository(storage = globalThis.localStorage) {
       return write((state, actor) => {
         const action = actionById(state, id);
         requireAccess(action.creator === actor);
-        if (action.micro && action.micro.status !== 'open') throw conflict('这件事已结束或取消。');
+        if (actionState(action).closed) throw conflict('这件事已结束或取消。');
         const current = Object.hasOwn(action.members, user) ? action.members[user] : null;
         if (!current || current.request_id !== requestId || !['pending', status].includes(current.status)) throw conflict();
         if (current.status === 'pending') {
+          if (status === 'active') requireRecruitment(action);
+          if (blocked(state, actor, user)) throw conflict();
           current.status = status;
           notify(state, {from: actor, to: user, type: 'action-result', objectId: id, eventId: requestId,
             detail: status, quietMs: 600000});
@@ -235,7 +242,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
       return write((state, actor) => {
         const action = actionById(state, id);
         requireAccess(allowed(action, actor));
-        if (action.micro?.status === 'cancelled') throw conflict('已取消的微行动不能添加记录。');
+        if (['cancelled', 'withdrawn'].includes(actionState(action).phase)) throw conflict('已取消的微行动不能添加记录。');
         const item = {id: globalThis.crypto.randomUUID(), text: note, by: label(actor, state), authorId: actor};
         action.updates.unshift(item);
         const participants = Object.keys(action.members).filter(user => action.members[user].status === 'active');

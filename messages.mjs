@@ -1,3 +1,4 @@
+import {actionState} from './action-state.mjs';
 // Records contain routing references only. Content and authorization are resolved on read.
 export function notify(state, {from, to, type, objectId, eventId, detail = '', quietMs = 0, once = false}) {
   if (from === to) return;
@@ -53,11 +54,23 @@ function target(state, row, blocked) {
   const action = state.actions.find(item => item.id === objectId);
   if (!action || blocked(state, to, action.creator)) return null;
   const href = '#action/' + encodeURIComponent(objectId);
+  if (type === 'action-changed') {
+    const event = action.events?.find(item => item.id === eventId && item.recipients.includes(to));
+    if (!event || event.detail !== detail) return null;
+    const terminal = ['ended','cancelled','withdrawn'].includes(detail);
+    const current = [action.creator, ...Object.keys(action.members).filter(id => ['active','pending'].includes(action.members[id].status))].includes(to)
+      || (state.practiceInvitations || []).some(item => item.actionId === action.id && item.to === to && item.status === 'pending');
+    if (!terminal && (!current || actionState(action).closed)) return null;
+    const copy = {edited: '更新了行动信息', paused: '暂停了行动招募', resumed: '恢复了行动招募',
+      ended: '结束了行动', cancelled: '取消了行动', withdrawn: '撤回了行动'};
+    return {text: copy[detail], href: detail === 'withdrawn' || (terminal && event.pending.includes(to)) ? '#actions' : href};
+  }
+  if (actionState(action).phase === 'withdrawn') return null;
   if (type === 'practice-invite' || type === 'practice-invite-result') {
     const invitation = (state.practiceInvitations || []).find(item => item.id === eventId && item.actionId === objectId);
     if (!invitation) return null;
     if (type === 'practice-invite' && invitation.from === from && invitation.to === to &&
-        invitation.status === 'pending' && (!action.micro || action.micro.status === 'open')) return {text: '邀请你一起做件事', href};
+        invitation.status === 'pending' && !actionState(action).closed) return {text: '邀请你一起做件事', href};
     if (type === 'practice-invite-result' && invitation.from === to && invitation.to === from && invitation.status === detail) {
       return {text: detail === 'accepted' ? '接受了你的行动邀请' : '谢绝了你的行动邀请', href};
     }
