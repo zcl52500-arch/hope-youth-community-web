@@ -64,16 +64,18 @@ export function createPracticeService({read, write, actionById, label}) {
         const title = optional(input.title, 60);
         const summary = optional(input.summary, 500);
         if (!title && !summary) fail(400, '写一个名称或一句说明就可以开始。');
+        const mode = input.mode || '公开加入';
+        if (!['公开加入', '申请加入'].includes(mode)) fail(400, '请选择有效的参与方式。');
         const size = optional(input.size, 20);
         if (size && (!/^\d+$/.test(size) || Number(size) < 1 || Number(size) > 999)) {
           fail(400, '预计人数可留空，或填写 1–999 的整数。');
         }
         const id = globalThis.crypto.randomUUID();
         state.actions.unshift({id, title: title || [...summary].slice(0, 28).join(''), summary,
-          kind: '微行动', mode: '公开加入', creator: state.actor, created_at: new Date().toISOString(),
+          kind: '微行动', mode, creator: state.actor, created_at: new Date().toISOString(),
           members: {}, reactions: {}, updates: [], micro: {
             sourceId: sourceId || null, status: 'open', time: optional(input.time, 80), place: optional(input.place, 80),
-            size, theme: optional(input.theme, 60), help: optional(input.help, 160), arrangements: []
+            size, goal: optional(input.goal, 160), theme: optional(input.theme, 60), help: optional(input.help, 160), arrangements: []
           }});
         return {id};
       }, actor);
@@ -89,16 +91,16 @@ export function createPracticeService({read, write, actionById, label}) {
       const source = sourceFor(state, micro.sourceId, action.creator);
       const known = id => !blocked(state, state.actor, id);
       return {
-        status: micro.status, sourceId: source ? source.id : null, theme: micro.theme, size: micro.size, help: micro.help,
+        status: micro.status, goal: micro.goal, sourceId: source ? source.id : null, theme: micro.theme, size: micro.size, help: micro.help,
         canArrange: active && micro.status === 'open', canClose: mine && micro.status === 'open',
         time: active || invitation ? micro.time : null, place: active || invitation ? micro.place : null,
         arrangements: active ? micro.arrangements.filter(row => known(row.authorId))
-          .map(row => ({...row, author: label(row.authorId)})) : [],
-        people: active ? participants(action).filter(known).map(id => ({id, name: label(id)})) : [],
+          .map(row => ({...row, author: label(row.authorId, state)})) : [],
+        people: active ? participants(action).filter(known).map(id => ({id, name: label(id, state)})) : [],
         invitation: invitation && micro.status === 'open' ? {id: invitation.id} : null,
-        candidates: mine && micro.status === 'open' ? candidates(state, action).map(id => ({id, name: label(id)})) : [],
+        candidates: mine && micro.status === 'open' ? candidates(state, action).map(id => ({id, name: label(id, state)})) : [],
         sent: mine ? (state.practiceInvitations || []).filter(row => row.actionId === id && known(row.to))
-          .map(row => ({id: row.id, name: label(row.to), status: row.status})) : []
+          .map(row => ({id: row.id, name: label(row.to, state), status: row.status})) : []
       };
     },
     getActionInvitations(id) {
@@ -109,9 +111,9 @@ export function createPracticeService({read, write, actionById, label}) {
       const invitation = known(action.creator) && pendingInvite(state, id, state.actor);
       return {
         invitation: invitation ? {id: invitation.id} : null,
-        candidates: mine && (!action.micro || action.micro.status === 'open') ? candidates(state, action).map(id => ({id, name: label(id)})) : [],
+        candidates: mine && (!action.micro || action.micro.status === 'open') ? candidates(state, action).map(id => ({id, name: label(id, state)})) : [],
         sent: mine ? (state.practiceInvitations || []).filter(row => row.actionId === id && known(row.to))
-          .map(row => ({id: row.id, name: label(row.to), status: row.status})) : []
+          .map(row => ({id: row.id, name: label(row.to, state), status: row.status})) : []
       };
     },
     listPracticeInvitations() {
@@ -119,7 +121,7 @@ export function createPracticeService({read, write, actionById, label}) {
       return (state.practiceInvitations || []).filter(row => row.to === state.actor && row.status === 'pending').flatMap(row => {
         const action = state.actions.find(item => item.id === row.actionId);
         return action && (!action.micro || action.micro.status === 'open') && !blocked(state, state.actor, action.creator) ? [{id: row.id, actionId: action.id,
-          title: action.title, name: label(action.creator)}] : [];
+          title: action.title, name: label(action.creator, state)}] : [];
       });
     },
     inviteToPractice(id, ids, actor) {

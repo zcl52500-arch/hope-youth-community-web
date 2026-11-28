@@ -110,7 +110,7 @@ export function createOfferService({read, write, label, blocked}) {
         const entries = visible(state, member.id);
         const terms = normalize([member.name, member.content, ...entries.flatMap(entry => [excerpt(entry), ...keywords(entry)])].join(' '));
         if (!words.every(word => terms.includes(word))) return [];
-        return [{...member, name: label(member.id), entries, matches: matchOffers(mine, entries)}];
+        return [{...member, name: label(member.id, state), entries, matches: matchOffers(mine, entries)}];
       });
     },
     getExpressionOffers(id) {

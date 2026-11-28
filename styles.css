@@ -200,3 +200,9 @@ main > section, main > div { max-width: 56rem; }
 .offer-links { display: flex; flex-wrap: wrap; gap: .25rem; overflow-wrap: anywhere; }
 .match-reasons { padding-inline-start: 1.2rem; color: var(--green-ink); overflow-wrap: anywhere; }
 .invitation-panel:empty, .offer-links:empty { display: none; }
+.browse-filters { margin-block: .4rem .8rem; color: var(--muted); }
+.browse-filters summary { cursor: pointer; margin-bottom: .4rem; }
+.browse-filters:not([open]) summary { width: max-content; }
+.profile-directory { display: grid; max-width: 42rem; margin-block: 1rem; }
+.profile-row { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: .5rem .8rem; border-bottom: 1px solid var(--line); background: white; text-decoration: none; }
+.profile-row::after { content: '›'; color: var(--blue-ink); }

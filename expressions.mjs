@@ -29,8 +29,8 @@ function owned(state, id) {
 }
 
 export function createExpressionService({read, write, label, blocked}) {
-  function view({offerIds, ...row}, actor) {
-    return {...row, ...(row.authorId === actor ? {offerIds} : {}), imageIds: row.status === 'active' ? row.imageIds || [] : [], author: label(row.authorId), mine: row.authorId === actor};
+  function view({offerIds, ...row}, actor, state) {
+    return {...row, ...(row.authorId === actor ? {offerIds} : {}), imageIds: row.status === 'active' ? row.imageIds || [] : [], author: label(row.authorId, state), mine: row.authorId === actor};
   }
 
   return {
@@ -38,7 +38,7 @@ export function createExpressionService({read, write, label, blocked}) {
       const state = read();
       return (state.expressions || [])
         .filter(row => mine ? row.authorId === state.actor : row.visibility === 'members' && row.status === 'active' && !blocked(state, state.actor, row.authorId))
-        .map(row => view(row, state.actor));
+        .map(row => view(row, state.actor, state));
     },
     expressionImageIds(id) {
       const state = read();
@@ -48,7 +48,7 @@ export function createExpressionService({read, write, label, blocked}) {
     },
     getOwnExpression(id) {
       const state = read();
-      return view(owned(state, id), state.actor);
+      return view(owned(state, id), state.actor, state);
     },
     createExpression(input, expectedActor) {
       const values = fields(input);
@@ -58,7 +58,7 @@ export function createExpressionService({read, write, label, blocked}) {
           createdAt: now, updatedAt: now, actionId: null};
         state.expressions ??= [];
         state.expressions.unshift(row);
-        return view(row, actor);
+        return view(row, actor, state);
       }, expectedActor);
     },
     editExpression(id, input, expectedActor) {
@@ -67,7 +67,7 @@ export function createExpressionService({read, write, label, blocked}) {
         if (row.status === 'withdrawn') throw failure(409, '已撤回的动态无法编辑。');
         const values = fields({...input, imageIds: input.imageIds ?? row.imageIds});
         Object.assign(row, values, {offerIds: offerLinks(state, actor, input.offerIds ?? row.offerIds), updatedAt: new Date().toISOString()});
-        return view(row, actor);
+        return view(row, actor, state);
       }, expectedActor);
     },
     withdrawExpression(id, expectedActor) {

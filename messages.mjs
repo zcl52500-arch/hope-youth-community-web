@@ -92,7 +92,7 @@ function target(state, row, blocked) {
 export function createMessageService({read, write, label, blocked}) {
   const visible = state => (state.messages || []).filter(row => row.to === state.actor).flatMap(row => {
     const route = target(state, row, blocked);
-    return route ? [{id: row.id, from: label(row.from), createdAt: row.createdAt, readAt: row.readAt, ...route}] : [];
+    return route ? [{id: row.id, from: label(row.from, state), createdAt: row.createdAt, readAt: row.readAt, ...route}] : [];
   });
   return {
     listMessages() { return visible(read()); },

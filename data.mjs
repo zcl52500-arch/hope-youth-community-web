@@ -47,7 +47,7 @@ function text(value, length, required = false) {
   }
   return value.trim();
 }
-function label(id) {
+function demoLabel(id) {
   return DEMO_IDENTITIES.find(identity => identity.id === id)?.label;
 }
 function actionById(state, id) {
@@ -64,14 +64,14 @@ function requireAccess(condition) {
 function conflict(message = '状态已变更，请刷新后重试') {
   return failure(409, 'STATE_CONFLICT', message);
 }
-function actionView(action, actor) {
+function actionView(action, actor, label) {
   const {id, title, summary, kind, mode, created_at} = action;
   const membership = action.members[actor];
   const mine = action.creator === actor;
   return {
     id, title, summary, kind, mode, created_at, status: action.micro?.status || 'idea', micro: !!action.micro,
     join_mode: mode === JOIN_MODES[0] ? 'open' : 'approval',
-    owner: label(action.creator), mine, canReview: mine && !action.micro, canPost: allowed(action, actor),
+    owner: label(action.creator), mine, canReview: mine && mode === JOIN_MODES[1] && (!action.micro || action.micro.status === 'open'), canPost: allowed(action, actor),
     joined: membership?.status === 'active', requested: membership?.status === 'pending',
     rejected: membership?.status === 'rejected', requestId: membership?.request_id,
     saved: !!action.reactions[actor]?.saved, interested: !!action.reactions[actor]?.interested
@@ -104,6 +104,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
     const raw = storage.getItem(STORAGE_KEY);
     return raw === null ? initialState() : JSON.parse(raw);
   };
+  const label = (id, state = read()) => state.displayNames?.[id]?.name || demoLabel(id);
   const write = (apply, expectedActor) => {
     const state = read();
     if (expectedActor && state.actor !== expectedActor) throw conflict('体验身份已切换，请重新打开我的空间');
@@ -123,25 +124,25 @@ export function createDemoRepository(storage = globalThis.localStorage) {
     ...createMessageService({read, write, label, blocked}),
     ...createPracticeService({read, write, actionById, label}),
     identity() {
-      const id = read().actor;
-      return {id, label: label(id)};
+      const state = read();
+      return {id: state.actor, label: label(state.actor, state)};
     },
     switchIdentity(id) {
-      if (!label(id)) throw failure(400, 'INVALID_IDENTITY', '请选择一个演示身份');
-      return write(state => { state.actor = id; return {id, label: label(id)}; });
+      if (!demoLabel(id)) throw failure(400, 'INVALID_IDENTITY', '请选择一个演示身份');
+      return write(state => { state.actor = id; return {id, label: label(id, state)}; });
     },
     reset() {
       storage.removeItem(STORAGE_KEY);
     },
     listActions({view = 'discover', kind, cursor} = {}) {
       const state = read();
-      const items = state.actions.filter(action => canSeeAction(state, action)).map(action => actionView(action, state.actor))
+      const items = state.actions.filter(action => canSeeAction(state, action)).map(action => actionView(action, state.actor, id => label(id, state)))
         .filter(action => (!kind || action.kind === kind) && matchesView(action, view));
       return timePage(items, cursor);
     },
     getAction(id) {
       const state = read();
-      return actionView(actionById(state, id), state.actor);
+      return actionView(actionById(state, id), state.actor, id => label(id, state));
     },
     createAction({title, summary, kind, mode}) {
       if (!KINDS.includes(kind) || !JOIN_MODES.includes(mode)) {
@@ -197,7 +198,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
       const action = actionById(state, id);
       requireAccess(action.creator === state.actor);
       const items = Object.entries(action.members).filter(([, request]) => request.status === 'pending')
-        .map(([user_id, request]) => ({user_id, ...request, display_label: label(user_id)}));
+        .map(([user_id, request]) => ({user_id, ...request, display_label: label(user_id, state)}));
       return nextCursor(timePage(items, cursor));
     },
     review(id, user, requestId, status) {
@@ -207,6 +208,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
       return write((state, actor) => {
         const action = actionById(state, id);
         requireAccess(action.creator === actor);
+        if (action.micro && action.micro.status !== 'open') throw conflict('这件事已结束或取消。');
         const current = Object.hasOwn(action.members, user) ? action.members[user] : null;
         if (!current || current.request_id !== requestId || !['pending', status].includes(current.status)) throw conflict();
         if (current.status === 'pending') {
@@ -221,7 +223,12 @@ export function createDemoRepository(storage = globalThis.localStorage) {
       const state = read();
       const action = actionById(state, id);
       requireAccess(allowed(action, state.actor));
-      return timePage(action.micro ? action.updates.filter(row => !row.authorId || !blocked(state, state.actor, row.authorId)) : action.updates, cursor);
+      const rows = action.updates.map(row => {
+        // Older demo writes used one of the fixed role aliases as their author snapshot.
+        const authorId = row.authorId || DEMO_IDENTITIES.find(identity => identity.label === row.by)?.id;
+        return {...row, authorId, by: authorId ? label(authorId, state) : row.by};
+      }).filter(row => !row.authorId || !blocked(state, state.actor, row.authorId));
+      return timePage(rows, cursor);
     },
     addUpdate(id, content, expectedActor) {
       const note = text(content, 500, true);
@@ -229,13 +236,32 @@ export function createDemoRepository(storage = globalThis.localStorage) {
         const action = actionById(state, id);
         requireAccess(allowed(action, actor));
         if (action.micro?.status === 'cancelled') throw conflict('已取消的微行动不能添加记录。');
-        const item = {id: globalThis.crypto.randomUUID(), text: note, by: label(actor), ...(action.micro ? {authorId: actor} : {})};
+        const item = {id: globalThis.crypto.randomUUID(), text: note, by: label(actor, state), authorId: actor};
         action.updates.unshift(item);
         const participants = Object.keys(action.members).filter(user => action.members[user].status === 'active');
         for (const user of [action.creator, ...participants]) {
           notify(state, {from: actor, to: user, type: 'action-progress', objectId: id, eventId: item.id, quietMs: 120000});
         }
         return item;
+      }, expectedActor);
+    },
+    getDisplayName() {
+      const state = read();
+      return state.displayNames?.[state.actor]?.name || '';
+    },
+    saveDisplayName({name, confirm}, expectedActor) {
+      const value = text(name, 30);
+      if (value && confirm !== 'yes') throw failure(400, 'CONFIRM_REQUIRED', '请确认显示名将在共同体内公开。');
+      return write((state, actor) => {
+        state.displayNames ??= {};
+        const before = state.displayNames[actor]?.name || '';
+        if (value !== before) {
+          if (value) state.displayNames[actor] = {name: value, updatedAt: new Date().toISOString()};
+          else delete state.displayNames[actor];
+          state.displayNameAudit ??= [];
+          state.displayNameAudit.push({actor, operation: value ? 'publish' : 'withdraw', at: new Date().toISOString()});
+        }
+        return label(actor, state);
       }, expectedActor);
     },
     getProfile() {

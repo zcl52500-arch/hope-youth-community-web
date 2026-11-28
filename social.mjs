@@ -39,12 +39,12 @@ function record(state, collection, values) {
 
 export function createSocialService({read, write, label, identities}) {
   function member(state, id) {
-    if (!label(id) || blocked(state, state.actor, id)) fail(404, '这位成员目前不可见。');
-    return {id, name: label(id), content: state.interests[id]?.content || '', mine: id === state.actor};
+    if (!label(id, state) || blocked(state, state.actor, id)) fail(404, '这位成员目前不可见。');
+    return {id, name: label(id, state), content: state.interests[id]?.content || '', mine: id === state.actor};
   }
   function decorate(state, row) {
     const otherId = row.from === state.actor ? row.to : row.from;
-    return {...row, otherId, name: label(otherId)};
+    return {...row, otherId, name: label(otherId, state)};
   }
 
   return {
@@ -64,15 +64,15 @@ export function createSocialService({read, write, label, identities}) {
       const visibleComments = new Map(comments.map(row => [row.id, row]));
       const mine = expression.authorId === state.actor;
       return {
-        expression: {...expression, author: label(expression.authorId), mine},
+        expression: {...expression, author: label(expression.authorId, state), mine},
         reactions: REACTIONS.map(kind => ({
           kind, count: reactions.filter(row => row.kind === kind).length, selected: reactions.some(row => row.kind === kind && row.authorId === state.actor),
-          members: mine ? reactions.filter(row => row.kind === kind).map(row => ({id: row.authorId, name: label(row.authorId)})) : []
+          members: mine ? reactions.filter(row => row.kind === kind).map(row => ({id: row.authorId, name: label(row.authorId, state)})) : []
         })),
         comments: comments.map(({replyTo, ...row}) => {
           const parent = visibleComments.get(replyTo);
-          return {...row, author: label(row.authorId), canDelete: mine || row.authorId === state.actor,
-            reply: parent ? {id: parent.id, author: label(parent.authorId)} : null};
+          return {...row, author: label(row.authorId, state), canDelete: mine || row.authorId === state.actor,
+            reply: parent ? {id: parent.id, author: label(parent.authorId, state)} : null};
         })
       };
     },
@@ -170,11 +170,11 @@ export function createSocialService({read, write, label, identities}) {
     },
     listBlocks() {
       const state = read();
-      return (state.blocks || []).filter(row => row.from === state.actor).map(row => ({id: row.to, name: label(row.to)}));
+      return (state.blocks || []).filter(row => row.from === state.actor).map(row => ({id: row.to, name: label(row.to, state)}));
     },
     blockMember(id, actor) {
       return write(state => {
-        if (!label(id) || id === state.actor) fail(400, '请选择其他演示成员。');
+        if (!label(id, state) || id === state.actor) fail(400, '请选择其他演示成员。');
         if ((state.blocks || []).some(row => row.from === state.actor && row.to === id)) return;
         record(state, 'blocks', {from: state.actor, to: id});
         const now = new Date().toISOString();
