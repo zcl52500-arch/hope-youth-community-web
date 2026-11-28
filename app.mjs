@@ -183,21 +183,80 @@ async function partners() {
     text('查看其他体验身份主动发布的兴趣和成长需求。', 'muted'),
     result.items.length ? list : card(text('暂无其他体验身份发布的内容。')), more);
 }
+function updateFeedback(output, value, error = false) {
+  output.textContent = value;
+  output.classList.toggle('error', error);
+}
+
+function profileForm(label, save, ...fields) {
+  const feedback = node('p', {class: 'form-feedback', role: 'status'});
+  function report(work, success) {
+    try {
+      work();
+      updateFeedback(feedback, success);
+    } catch (error) {
+      updateFeedback(feedback, error.message || '操作失败，请重试。', true);
+    }
+  }
+  const editor = form(label, fields => report(() => save.run(fields), save.success), ...fields, feedback);
+  editor.addEventListener('invalid', () => updateFeedback(feedback, '请填写必填项后再提交。', true), true);
+  editor.addEventListener('input', () => updateFeedback(feedback, ''));
+  return {editor, report};
+}
+
+function publicationEditor(publication, actor) {
+  const field = area('interest', publication.content, 500, true);
+  const preview = text(publication.content);
+  const heading = node('h3', {}, '当前已发布');
+  const current = card(heading, preview);
+  function showPublication(content) {
+    preview.textContent = content;
+    current.hidden = !content;
+    withdraw.hidden = !content;
+    editor.querySelector('button[type=submit]').textContent = content ? '更新已发布信息' : '发布给共同体成员';
+  }
+  const {editor, report} = profileForm('发布给共同体成员', {
+    success: '发布成功。其他演示身份可在「认识伙伴」查看。',
+    run({interest}) {
+      const saved = repository.publishInterest(interest, actor);
+      field.value = saved.content;
+      showPublication(saved.content);
+    }
+  }, control('愿意公开的内容', field));
+  const withdraw = button('撤回发布', () => report(() => {
+    repository.withdrawInterest(actor);
+    field.value = '';
+    showPublication('');
+    field.focus();
+  }, '已撤回公开信息。私人档案已保留。'));
+  editor.append(withdraw);
+  showPublication(publication.content);
+  return node('section', {}, node('h2', {}, '发布给共同体成员'),
+    text('可以介绍兴趣、成长需求或希望寻找的伙伴。只有此处主动发布的文字对其他演示身份可见。请勿填写真实个人信息。', 'muted'),
+    editor, current);
+}
+
 async function profile() {
-  const [mine, publication, notes] = await Promise.all([repository.getProfile(), repository.getPublishedInterest(), repository.getShares()]);
+  const actor = repository.identity().id;
+  const mine = repository.getProfile();
+  const publication = repository.getPublishedInterest();
+  const notes = repository.getShares();
+  const name = input('name', mine.name, 30, true);
+  const bio = area('bio', mine.bio, 300);
+  const interests = area('interests', mine.interests, 500);
+  const archive = profileForm('保存到我的档案', {
+    success: '已保存到我的档案，仅当前演示身份可见。',
+    run(fields) {
+      const saved = repository.saveProfile(fields, actor);
+      name.value = saved.name;
+      bio.value = saved.bio;
+      interests.value = saved.interests;
+    }
+  }, control('昵称', name), control('个人介绍', bio), control('私人兴趣记录', interests));
   return node('div', {}, title('我的空间'),
-    node('h2', {}, '个人成长档案'), text('仅当前体验身份可见。', 'muted'),
-    form('保存档案', async fields => { await repository.saveProfile(fields); flash('私人档案已保存。'); },
-      control('昵称', input('name', mine.name, 30, true)),
-      control('个人介绍', area('bio', mine.bio, 300)),
-      control('私人兴趣记录', area('interests', mine.interests, 500))),
-    node('h2', {}, '发布兴趣或成长需求'), text('只有主动发布的这段文字会向其他体验身份显示。', 'muted'),
-    form('发布给演示成员', async ({interest}) => { await repository.publishInterest(interest); await render(); flash('已发布。'); },
-      control('愿意分享的内容', area('interest', publication.content, 500, true))),
-    publication.content ? button('撤回发布', () => perform(async () => {
-      await repository.withdrawInterest();
-      await render();
-    }, '已撤回。')) : null,
+    node('h2', {}, '个人成长档案'), text('此处只保存私人档案。其他演示身份无法在网页体验中看到这些字段。', 'muted'),
+    archive.editor,
+    publicationEditor(publication, actor),
     node('h2', {}, '我的记录'), text('演示笔记仅在当前体验身份的视图中显示。', 'muted'),
     form('保存笔记', async ({note}) => { await repository.addShare(note); await render(); flash('笔记已保存。'); },
       control('记录一个想法或实践片段', area('note', '', 500, true))),

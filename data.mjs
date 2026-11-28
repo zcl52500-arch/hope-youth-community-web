@@ -97,10 +97,15 @@ export function createDemoRepository(storage = globalThis.localStorage) {
     const raw = storage.getItem(STORAGE_KEY);
     return raw === null ? initialState() : JSON.parse(raw);
   };
-  const write = (apply) => {
+  const write = (apply, expectedActor) => {
     const state = read();
+    if (expectedActor && state.actor !== expectedActor) throw conflict('体验身份已切换，请重新打开我的空间');
     const value = apply(state, state.actor);
-    storage.setItem(STORAGE_KEY, JSON.stringify(state));
+    try {
+      storage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      throw failure(503, 'STORAGE_WRITE_FAILED', '浏览器无法保存本机数据。请检查存储权限或空间后重试。');
+    }
     return value;
   };
 
@@ -211,27 +216,27 @@ export function createDemoRepository(storage = globalThis.localStorage) {
       const state = read();
       return state.profiles[state.actor];
     },
-    saveProfile({name, bio = '', interests = ''}) {
+    saveProfile({name, bio = '', interests = ''}, expectedActor) {
       const profile = {name: text(name, 30, true), bio: text(bio, 300), interests: text(interests, 500), visibility: '仅自己'};
       return write((state, actor) => {
         state.profiles[actor] = profile;
         return profile;
-      });
+      }, expectedActor);
     },
     getPublishedInterest() {
       const state = read();
       return {content: state.interests[state.actor]?.content || ''};
     },
-    publishInterest(content) {
+    publishInterest(content, expectedActor) {
       const value = text(content, 500, true);
       return write((state, actor) => {
         const id = state.interests[actor]?.id || globalThis.crypto.randomUUID();
         state.interests[actor] = {id, content: value};
         return {content: value};
-      });
+      }, expectedActor);
     },
-    withdrawInterest() {
-      write((state, actor) => { delete state.interests[actor]; });
+    withdrawInterest(expectedActor) {
+      write((state, actor) => { delete state.interests[actor]; }, expectedActor);
     },
     listInterests(cursor) {
       const state = read();
