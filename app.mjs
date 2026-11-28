@@ -34,7 +34,10 @@ const card = (...children) => node('article', {class: 'card'}, children);
 const pill = (value, tone = 'blue') => node('span', {class: 'pill', 'data-tone': tone}, value);
 const kindTone = kind => kind === '想法' || kind === '具体活动' ? 'yellow' : kind === '兴趣实践' || kind === '持续项目' ? 'green' : 'blue';
 const actionUrl = id => '#action/' + encodeURIComponent(id);
-const create = () => link('发起一件事', '#create', 'primary');
+const create = () => link('发起一件事', '#create', 'secondary');
+const startPractice = () => link('一起做件事', '#practice', 'primary');
+const practiceStatus = {open: '可以一起做', ended: '已结束', cancelled: '已取消'};
+const inviteStatus = {pending: '等待回应', accepted: '已接受', declined: '已谢绝', closed: '行动已关闭'};
 
 function flash(value, error = false) {
   message.hidden = !value;
@@ -78,6 +81,7 @@ function form(submitLabel, handler, ...children) {
 function route() {
   const value = location.hash.slice(1);
   if (value.startsWith('conversation/')) return {name: 'conversation', id: decodeURIComponent(value.slice(13)), nav: 'home'};
+  if (value === 'practice' || value.startsWith('practice/')) return {name: 'practice', id: decodeURIComponent(value.slice(9)), nav: 'actions'};
   if (value === 'messages') return {name: 'messages'};
   if (value.startsWith('member/')) {
     const [, id, view] = value.split('/');
@@ -97,7 +101,7 @@ function route() {
   return {name: 'home', nav: 'home'};
 }
 function actionCard(item) {
-  return card(pill(item.kind, kindTone(item.kind)), pill(item.mode, 'green'), node('h3', {}, link(item.title, actionUrl(item.id))),
+  return card(pill(item.kind, kindTone(item.kind)), pill(item.micro ? practiceStatus[item.status] : item.mode, 'green'), node('h3', {}, link(item.title, actionUrl(item.id))),
     text(item.summary), text('发起者 · ' + item.owner, 'meta'));
 }
 function feedFilter(choices, selected, change, label) {
@@ -147,7 +151,7 @@ function home(own = false) {
       if (own) location.hash = '#home';
       else render();
     }, '内容筛选');
-  const kinds = view === 'actions' ? feedFilter([['', '全部类型'], ...KINDS.map(kind => [kind, kind])],
+  const kinds = view === 'actions' ? feedFilter([['', '全部类型'], ...['微行动', ...KINDS].map(kind => [kind, kind])],
     filter, value => {
       filter = value;
       homeLimit = 20;
@@ -155,7 +159,7 @@ function home(own = false) {
     }, '行动筛选') : null;
   return node('div', {}, node('section', {class: 'hero'}, node('h1', {}, '今天，想做点什么？'),
     text('从一个兴趣开始，遇见伙伴，一起把想法变成行动。'),
-    buttons(link('分享一下', '#share', 'primary'), link('发起一件事', '#create', 'secondary'))),
+    buttons(link('分享一下', '#share', 'primary'), startPractice(), create())),
     node('h2', {}, '正在发生'), select, kinds,
     entries.length ? node('div', {class: 'feed'}, entries.slice(0, homeLimit).map(item => item.render())) :
       card(text(mine ? '你还没有动态。也可以先保存一条仅自己可见的记录。' : '暂无符合条件的内容。')),
@@ -163,17 +167,25 @@ function home(own = false) {
 }
 
 async function discovery() {
-  const result = await repository.listActions({view: listView, cursor});
+  const inviteView = listView === 'invited';
+  const result = inviteView ? {items: []} : await repository.listActions({view: listView, cursor});
   const items = expanded.concat(result.items);
-  const filters = feedFilter([['discover', '全部'], ['mine', '我发起的'], ['participating', '我参与的'], ['saved', '收藏']],
-    listView, value => {
-      listView = value;
-      expanded = [];
-      cursor = undefined;
-      render();
-    }, '行动筛选');
-  return node('div', {}, title('一起行动', create()), filters,
-    items.length ? grid(items.map(actionCard)) : card(text('暂无行动。可以试试其他筛选，或发起一个想法。')),
+  const invitations = inviteView ? repository.listPracticeInvitations() : [];
+  const filters = feedFilter([
+    ['discover', '发现可以参与的事'], ['mine', '我发起的事'], ['participating', '我参与的事'],
+    ['invited', '等待我回应的邀请'], ['saved', '收藏']
+  ], listView, value => {
+    listView = value;
+    expanded = [];
+    cursor = undefined;
+    render();
+  }, '行动筛选');
+  const listing = inviteView
+    ? (invitations.length ? grid(invitations.map(row => card(node('h3', {}, link(row.title, actionUrl(row.actionId))),
+      text(row.name + '邀请你一起做。', 'muted'), link('查看邀请', actionUrl(row.actionId), 'secondary'))))
+      : card(text('目前没有待回应的邀请。')))
+    : (items.length ? grid(items.map(actionCard)) : card(text('暂无行动。可以试试其他筛选，或发起一个想法。')));
+  return node('div', {}, title('一起行动', buttons(startPractice(), create())), filters, listing,
     result.cursor ? button('加载更多行动', () => {expanded = items; cursor = result.cursor; render();}) : null);
 }
 
@@ -216,17 +228,80 @@ function createPage() {
     control('行动类型', dropdown('kind', KINDS)), control('加入方式', dropdown('mode', JOIN_MODES)),
     text('体验身份可以看到行动简介。请勿填写真实姓名或联系方式。', 'muted')));
 }
+function practiceEditor(sourceId) {
+  const actor = repository.identity().id;
+  const description = sourceId ? repository.practiceSource(sourceId) : '';
+  return node('section', {}, title('一起做件事', link('返回一起行动', '#actions', 'secondary')),
+    text(sourceId ? '已带入你的公开动态，可在这里改成更适合一起做的描述。原动态会保留。'
+      : '写一个简短名称或一句说明就能发起，其他信息可以以后再商量。', 'muted'),
+    form('发起微行动', values => {
+      const {id} = repository.createPractice({...values, sourceId}, actor);
+      location.hash = actionUrl(id);
+      flash('已发起微行动。');
+    }, control('简短名称', input('title', '', 60)),
+      control('一句说明', area('summary', description, 500)),
+      node('details', {class: 'practice-options'}, node('summary', {}, '补充安排（可选）'),
+        control('时间（可选）', node('input', {name: 'time', maxlength: 80, placeholder: '大家一起商量'})),
+        control('地点（可选）', node('input', {name: 'place', maxlength: 80, placeholder: '大家一起商量'})),
+        control('预计人数（可选）', node('input', {name: 'size', type: 'number', min: 1, max: 999})),
+        control('兴趣主题（可选）', input('theme', '', 60)),
+        control('希望获得的帮助（可选）', area('help', '', 160))),
+      text('名称和说明对演示成员可见，安排仅向参与者和待回应的受邀者显示。请勿填写真实地点或联系方式。', 'muted')));
+}
+
+function practicePanel(item, practice, actor, mutate) {
+  const id = item.id;
+  const arrangement = practice.time !== null ? node('div', {},
+    text('时间 · ' + (practice.time || '大家一起商量')),
+    text('地点 · ' + (practice.place || '大家一起商量'))) : text('加入后可查看时间和地点。', 'muted');
+  const invitation = practice.invitation ? card(node('h3', {}, '有人邀请你一起做'),
+    text('你可以接受、谢绝或暂不回应。', 'muted'),
+    buttons(button('接受邀请', () => mutate(() => repository.decidePracticeInvitation(practice.invitation.id, 'accepted', actor),
+      '已接受邀请。'), {class: 'primary'}),
+    button('谢绝邀请', () => mutate(() => repository.decidePracticeInvitation(practice.invitation.id, 'declined', actor),
+      '已谢绝邀请。')))) : null;
+  const inviteForm = practice.candidates.length ? form('发送邀请', fields => mutate(
+    () => repository.inviteToPractice(id, Object.keys(fields).map(key => key.slice(7)), actor),
+    '已发送邀请，受邀者仍需自行回应。'),
+    text('只邀请你勾选的成员。回应和评论不会自动算作参加。', 'muted'),
+    node('div', {class: 'candidate-list'}, practice.candidates.map(person =>
+      control(person.name, node('input', {type: 'checkbox', name: 'invite-' + person.id}))))) : null;
+  return node('div', {class: 'practice-panel'},
+    invitation,
+    node('h2', {}, '一起商量'),
+    card(arrangement, practice.theme ? text('兴趣主题 · ' + practice.theme) : null,
+      practice.size ? text('预计人数 · ' + practice.size) : null, practice.help ? text('希望得到的帮助 · ' + practice.help) : null,
+      practice.sourceId ? link('查看来源动态', conversationUrl(practice.sourceId), 'link') : null),
+    practice.people.length ? node('section', {}, node('h3', {}, '已同意参与的伙伴'),
+      node('div', {class: 'buttons'}, practice.people.map(person => link(person.name, memberUrl(person.id), 'secondary')))) : null,
+    practice.canArrange ? node('details', {class: 'practice-options'}, node('summary', {}, '更新时间和地点'),
+      form('保存新安排', fields => mutate(() => repository.updateArrangement(id, fields, actor), '已更新安排。'),
+        control('约定时间', node('input', {name: 'time', value: practice.time, maxlength: 80, placeholder: '大家一起商量'})),
+        control('约定地点', node('input', {name: 'place', value: practice.place, maxlength: 80, placeholder: '大家一起商量'})))) : null,
+    practice.arrangements.length ? node('details', {class: 'practice-options'}, node('summary', {}, '查看协商记录'),
+      node('ul', {}, practice.arrangements.map(row => node('li', {}, row.author + ' · ' +
+        (row.time || '时间待商量') + ' · ' + (row.place || '地点待商量'))))) : null,
+    inviteForm ? node('section', {}, node('h3', {}, '邀请感兴趣的伙伴'), inviteForm) : null,
+    practice.sent.length ? node('section', {}, node('h3', {}, '邀请状态'),
+      node('ul', {}, practice.sent.map(row => node('li', {}, row.name + ' · ' + inviteStatus[row.status])))) : null,
+    practice.canClose ? node('details', {class: 'practice-options'}, node('summary', {}, '结束或取消这件事'),
+      buttons(button('标记已结束', () => mutate(() => repository.closePractice(id, 'ended', actor), '微行动已结束。')),
+      button('取消微行动', () => mutate(() => repository.closePractice(id, 'cancelled', actor), '微行动已取消。')))) : null);
+}
+
 async function detail(id) {
   let item;
   try { item = await repository.getAction(id); }
   catch (error) { if (error.status !== 404) throw error; }
   if (!item) return card(text('找不到这件事。'), link('返回行动列表', '#actions'));
+  const actor = repository.identity().id;
+  const practice = item.micro ? repository.getPractice(id) : null;
   const mutate = (work, notice) => perform(async () => {await work(); await render();}, notice);
-  const participation = !item.mine && !item.rejected
+  const participation = !item.mine && !item.rejected && !practice?.invitation
     ? item.joined || item.requested
-      ? button(item.joined ? '退出行动' : '撤回申请', () => mutate(() => repository.leave(id, item.requestId),
+      ? button(item.joined ? '退出行动' : '撤回申请', () => mutate(() => repository.leave(id, item.requestId, actor),
         item.joined ? '已退出行动。' : '已撤回申请。'))
-      : button(item.mode === '公开加入' ? '加入行动' : '申请加入', () => mutate(() => repository.join(id), '已提交参与意愿。'), {class: 'primary'})
+      : practice && practice.status !== 'open' ? null : button(item.mode === '公开加入' ? '加入行动' : '申请加入', () => mutate(() => repository.join(id, actor), '已提交参与意愿。'), {class: 'primary'})
     : null;
   const status = item.mine ? '你是发起者' : item.joined ? '已加入' : item.requested ? '等待发起者审核' : item.rejected ? '申请未获通过' : '';
   const requestBlock = item.canReview ? await repository.getRequests(id) : null;
@@ -253,17 +328,19 @@ async function detail(id) {
     });
     control.disabled = false;
   }, {'data-cursor': updateBlock.cursor}) : null;
-  return node('div', {}, title(item.title, link('返回行动列表', '#actions')), card(pill(item.kind, kindTone(item.kind)), pill(item.mode, 'green'),
+  return node('div', {}, title(item.title, link('返回行动列表', '#actions')), card(pill(item.kind, kindTone(item.kind)), pill(item.micro ? practiceStatus[item.status] : item.mode, 'green'),
     text(item.summary), text('发起者 · ' + item.owner, 'meta'), status ? text(status) : null,
     buttons(participation,
       button(item.interested ? '取消兴趣' : '表达兴趣', () => mutate(() => repository.setReaction(id, 'interested', !item.interested))),
       button(item.saved ? '取消收藏' : '收藏行动', () => mutate(() => repository.setReaction(id, 'saved', !item.saved))))),
+    practice ? practicePanel(item, practice, actor, mutate) : null,
     requestBlock ? node('section', {}, node('h2', {}, '参与申请'),
       requestCards.length ? grid(requestCards) : text('暂无待审核申请。', 'muted')) : null,
-    node('section', {}, node('h2', {}, '行动进展'),
+    node('section', {}, node('h2', {}, practice ? '讨论与进展' : '行动进展'),
       updateBlock ? node('div', {},
-        form('记录进展', async ({note}) => { await repository.addUpdate(id, note); await render(); flash('进展已记录。'); },
-          control('写下观察和进展', area('note', '', 500, true))),
+        practice?.status !== 'cancelled' ? form(practice?.status === 'ended' ? '保存自愿经验记录' : practice ? '分享讨论或进展' : '记录进展',
+          async ({note}) => { await repository.addUpdate(id, note, actor); await render(); flash(practice ? '记录已保存。' : '进展已记录。'); },
+          control(practice ? '写下讨论、进展或经验' : '写下观察和进展', area('note', '', 500, true))) : null,
         updates.length ? grid(updates) : text('还没有进展。', 'muted'), moreUpdates
       ) : text('进展仅发起者和当前参与者可见。')));
 }
@@ -298,6 +375,7 @@ function conversation(id) {
       node('p', {}, link(name, memberUrl(id)), id !== actor ? link('认识一下', memberUrl(id), 'link') : null)))) : [];
   return node('section', {}, title('回应与评论', link('返回正在发生', '#home')),
     expressionCard(expression, actor),
+    expression.mine ? link('一起试试看', '#practice/' + encodeURIComponent(id), 'primary') : null,
     node('h2', {}, '轻量回应'), buttons(...replyButtons), responds,
     node('h2', {}, '评论'),
     form('发表评论', async ({body}) => {
@@ -542,6 +620,7 @@ async function render(focus = false) {
     });
     const view = current.name === 'home' ? home(current.mine) : current.name === 'actions' ? await discovery() :
       current.name === 'share' ? expressionEditor(current.id) :
+      current.name === 'practice' ? practiceEditor(current.id) :
       current.name === 'action' ? await detail(current.id) : current.name === 'create' ? createPage() :
         current.name === 'partners' ? partners(current.view, current.focus) : current.name === 'conversation' ? conversation(current.id) :
         current.name === 'member' ? memberPage(current.id, current.view) : current.name === 'responses' ? myResponses() :

@@ -43,6 +43,24 @@ function target(state, row, blocked) {
   const action = state.actions.find(item => item.id === objectId);
   if (!action || blocked(state, to, action.creator)) return null;
   const href = '#action/' + encodeURIComponent(objectId);
+  if (type === 'practice-invite' || type === 'practice-invite-result') {
+    const invitation = (state.practiceInvitations || []).find(item => item.id === eventId && item.actionId === objectId);
+    if (!invitation || !action.micro) return null;
+    if (type === 'practice-invite' && invitation.from === from && invitation.to === to &&
+        invitation.status === 'pending' && action.micro.status === 'open') return {text: '邀请你一起做件事', href};
+    if (type === 'practice-invite-result' && invitation.from === to && invitation.to === from && invitation.status === detail) {
+      return {text: detail === 'accepted' ? '接受了你的微行动邀请' : '谢绝了你的微行动邀请', href};
+    }
+    return null;
+  }
+  if ((type === 'practice-arrangement' || type === 'practice-closed') && action.micro &&
+      (action.creator === to || action.members[to]?.status === 'active')) {
+    if (type === 'practice-arrangement' && action.micro.status === 'open' &&
+        action.micro.arrangements.some(item => item.id === eventId)) return {text: '更新了微行动的时间或地点', href};
+    if (type === 'practice-closed' && action.micro.status === detail) {
+      return {text: detail === 'ended' ? '结束了微行动' : '取消了微行动', href};
+    }
+  }
   if (type === 'action-request' || type === 'action-joined') {
     const membership = action.members[from];
     if (action.creator !== to || membership?.request_id !== eventId ||

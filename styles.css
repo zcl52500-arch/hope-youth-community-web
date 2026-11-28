@@ -115,3 +115,8 @@ dialog::backdrop{background:#10284088}
 .message-link{color:var(--blue-ink);text-decoration:none}
 .message-link:hover,.member-more summary:hover{text-decoration:underline}
 @media(max-width:450px){.inbox-label{position:absolute;clip-path:inset(50%)}}
+.practice-options{margin:.85rem 0;color:var(--muted)}
+.practice-options summary{cursor:pointer;color:var(--blue-ink)}
+.practice-options > form,.practice-options > .buttons{margin-top:.7rem}
+.practice-panel{margin:1.2rem 0}
+.candidate-list label{display:flex;align-items:center;flex-direction:row-reverse;justify-content:flex-end;gap:.55rem}

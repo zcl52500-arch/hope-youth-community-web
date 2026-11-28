@@ -1,3 +1,4 @@
+import {createPracticeService, canSeeAction, pendingInvite} from './practice.mjs';
 import {createMessageService, notify} from './messages.mjs';
 import {createSocialService, blocked} from './social.mjs';
 import {createExpressionService} from './expressions.mjs';
@@ -50,7 +51,7 @@ function label(id) {
 }
 function actionById(state, id) {
   const action = state.actions.find(row => row.id === id);
-  if (!action) throw failure(404, 'NOT_FOUND', '未找到这件事');
+  if (!action || !canSeeAction(state, action)) throw failure(404, 'NOT_FOUND', '未找到这件事');
   return action;
 }
 function allowed(action, actor) {
@@ -67,9 +68,9 @@ function actionView(action, actor) {
   const membership = action.members[actor];
   const mine = action.creator === actor;
   return {
-    id, title, summary, kind, mode, created_at, status: 'idea',
+    id, title, summary, kind, mode, created_at, status: action.micro?.status || 'idea', micro: !!action.micro,
     join_mode: mode === JOIN_MODES[0] ? 'open' : 'approval',
-    owner: label(action.creator), mine, canReview: mine, canPost: allowed(action, actor),
+    owner: label(action.creator), mine, canReview: mine && !action.micro, canPost: allowed(action, actor),
     joined: membership?.status === 'active', requested: membership?.status === 'pending',
     rejected: membership?.status === 'rejected', requestId: membership?.request_id,
     saved: !!action.reactions[actor]?.saved, interested: !!action.reactions[actor]?.interested
@@ -88,7 +89,7 @@ function nextCursor({items, cursor}) {
 }
 function matchesView(action, view) {
   switch (view) {
-    case 'discover': return true;
+    case 'discover': return !action.micro || action.status === 'open';
     case 'mine': return action.mine;
     case 'participating': return action.joined;
     case 'saved': return action.saved;
@@ -118,6 +119,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
     ...createExpressionService({read, write, label, blocked}),
     ...createSocialService({read, write, label, identities: DEMO_IDENTITIES}),
     ...createMessageService({read, write, label, blocked}),
+    ...createPracticeService({read, write, actionById, label}),
     identity() {
       const id = read().actor;
       return {id, label: label(id)};
@@ -131,7 +133,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
     },
     listActions({view = 'discover', kind, cursor} = {}) {
       const state = read();
-      const items = state.actions.map(action => actionView(action, state.actor))
+      const items = state.actions.filter(action => canSeeAction(state, action)).map(action => actionView(action, state.actor))
         .filter(action => (!kind || action.kind === kind) && matchesView(action, view));
       return timePage(items, cursor);
     },
@@ -161,9 +163,11 @@ export function createDemoRepository(storage = globalThis.localStorage) {
         action.reactions[actor][field] = Boolean(value);
       });
     },
-    join(id) {
+    join(id, expectedActor) {
       return write((state, actor) => {
         const action = actionById(state, id);
+        if (action.micro && action.micro.status !== 'open') throw conflict('这件事已结束或取消。');
+        if (action.micro && pendingInvite(state, id, actor)) throw conflict('请先选择是否接受邀请。');
         if (action.creator === actor) throw conflict('不能申请自己发起的行动');
         const current = action.members[actor];
         if (current?.status === 'rejected') throw conflict('此申请未通过，暂不能再次提交');
@@ -175,16 +179,16 @@ export function createDemoRepository(storage = globalThis.localStorage) {
           type: membership.status === 'pending' ? 'action-request' : 'action-joined',
           objectId: id, eventId: membership.request_id, quietMs: 600000});
         return {...membership};
-      });
+      }, expectedActor);
     },
-    leave(id, requestId) {
+    leave(id, requestId, expectedActor) {
       write((state, actor) => {
         const action = actionById(state, id);
         const current = action.members[actor];
         if (!current) return;
         if (current.request_id !== requestId || current.status === 'rejected') throw conflict();
         delete action.members[actor];
-      });
+      }, expectedActor);
     },
     getRequests(id, cursor) {
       const state = read();
@@ -215,21 +219,22 @@ export function createDemoRepository(storage = globalThis.localStorage) {
       const state = read();
       const action = actionById(state, id);
       requireAccess(allowed(action, state.actor));
-      return timePage(action.updates, cursor);
+      return timePage(action.micro ? action.updates.filter(row => !row.authorId || !blocked(state, state.actor, row.authorId)) : action.updates, cursor);
     },
-    addUpdate(id, content) {
+    addUpdate(id, content, expectedActor) {
       const note = text(content, 500, true);
       return write((state, actor) => {
         const action = actionById(state, id);
         requireAccess(allowed(action, actor));
-        const item = {id: globalThis.crypto.randomUUID(), text: note, by: label(actor)};
+        if (action.micro?.status === 'cancelled') throw conflict('已取消的微行动不能添加记录。');
+        const item = {id: globalThis.crypto.randomUUID(), text: note, by: label(actor), ...(action.micro ? {authorId: actor} : {})};
         action.updates.unshift(item);
         const participants = Object.keys(action.members).filter(user => action.members[user].status === 'active');
         for (const user of [action.creator, ...participants]) {
           notify(state, {from: actor, to: user, type: 'action-progress', objectId: id, eventId: item.id, quietMs: 120000});
         }
         return item;
-      });
+      }, expectedActor);
     },
     getProfile() {
       const state = read();
