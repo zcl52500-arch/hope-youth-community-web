@@ -291,7 +291,7 @@ function conversation(id) {
       node('p', {}, link(name, memberUrl(id)), id !== actor ? link('认识一下', memberUrl(id), 'link') : null)))) : [];
   return node('section', {}, title('回应与评论', link('返回正在发生', '#home')),
     expressionCard(expression, actor),
-    node('h2', {}, '轻量回应'), buttons(replyButtons), responds,
+    node('h2', {}, '轻量回应'), buttons(...replyButtons), responds,
     node('h2', {}, '评论'),
     form('发表评论', async ({body}) => {
       repository.addComment(id, body, actor);
