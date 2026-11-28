@@ -731,7 +731,7 @@ function memberPage(id, view) {
       () => repository.resolveConnectionRequest(outgoing.id, 'withdrawn', actor), '请求已撤回。'), {class: 'secondary'});
   } else {
     status = '尚未建立伙伴关系';
-    primary = link('添加伙伴', '#introduce/' + encodeURIComponent(id), 'primary');
+    primary = addPartnerLink(id);
   }
   const more = person.mine ? null : node('details', {class: 'member-more'},
     node('summary', {}, '更多操作'),
@@ -770,6 +770,11 @@ function connectionsSection(view, focus) {
   return rows.length ? grid(rows) : card(text('目前没有记录。'));
 }
 
+function addPartnerLink(id) {
+  return link([node('span', {'aria-hidden': 'true'}, '+'), '添加伙伴'],
+    '#introduce/' + encodeURIComponent(id), 'primary partner-add');
+}
+
 function connectEntry(id) {
   const {received, sent, relations} = repository.listConnections();
   const active = rows => rows.find(row => row.otherId === id && row.status === 'pending');
@@ -777,7 +782,7 @@ function connectEntry(id) {
   if (request) return link('收到伙伴请求', '#partners/received/' + encodeURIComponent(request.id), 'secondary');
   if (active(sent)) return link('等待回应', memberUrl(id), 'secondary');
   if (relations.some(row => row.otherId === id)) return pill('已是伙伴', 'green');
-  return link('添加伙伴', '#introduce/' + encodeURIComponent(id), 'primary');
+  return addPartnerLink(id);
 }
 
 function introduce(id) {

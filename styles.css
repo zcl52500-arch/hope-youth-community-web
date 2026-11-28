@@ -62,7 +62,7 @@ h3{font-size:1.1rem;margin:.55rem 0}
 p{margin:.45rem 0 .8rem}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
 .card,.form,.status{background:var(--white);border:1px solid var(--line);border-radius:var(--radius-card);padding:clamp(.95rem,2.4vw,1.35rem)}
-.card a{color:var(--blue-ink);text-decoration-thickness:1px;text-underline-offset:3px}
+.card a:where(:not(.primary)){color:var(--blue-ink);text-decoration-thickness:1px;text-underline-offset:3px}
 .card :last-child{margin-bottom:0}
 .card .meta,.muted{font-size:.9rem;color:var(--muted)}
 .card p{white-space:pre-wrap}
@@ -215,3 +215,12 @@ main > section, main > div { max-width: 56rem; }
 .action-attributes { margin-inline-start: auto; font-size: .78rem; color: var(--muted); }
 #message.toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100% - 2rem); padding: .45rem .75rem; color: white; background: var(--ink); border-radius: var(--radius-control); }
 @media (max-width: 650px) { #message.toast { bottom: calc(4rem + env(safe-area-inset-bottom)); } }
+
+/* Button foregrounds follow their own state, including links inside cards. */
+:where(button, a, summary).primary:hover { text-decoration: none; box-shadow: inset 0 0 0 2px currentColor; }
+button:disabled, button.primary:disabled, button[aria-pressed=true]:disabled {
+  color: var(--muted); background: var(--light-blue); border-color: var(--line);
+  opacity: 1; cursor: not-allowed; box-shadow: none;
+}
+.partner-add { display: inline-flex; align-items: center; gap: .4rem; }
+.partner-add span { font-size: 1.12em; line-height: 1; }
