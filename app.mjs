@@ -668,7 +668,7 @@ function memberPage(id, view) {
       node('div', {}, node('h1', {}, person.name), pill(status, linked ? 'green' : 'blue'))),
     card(node('h2', {}, '关于我'), text(person.content || '这位演示成员还没有公开介绍。')),
     publicOffers(id, true),
-    buttons(link('查看公开动态', memberUrl(id) + '/posts', 'secondary'), person.mine ? null : startPractice()),
+    buttons(linked ? null : link('查看公开动态', memberUrl(id) + '/posts', 'secondary'), person.mine ? null : startPractice()),
     node('div', {class: 'member-primary'}, primary), more);
 }
 
