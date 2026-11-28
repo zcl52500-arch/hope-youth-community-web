@@ -1,0 +1,81 @@
+// Records contain routing references only. Content and authorization are resolved on read.
+export function notify(state, {from, to, type, objectId, eventId, detail = '', quietMs = 0, once = false}) {
+  if (from === to) return;
+  state.messages ??= [];
+  const now = new Date();
+  const same = row => row.from === from && row.to === to && row.type === type &&
+    row.objectId === objectId && row.detail === detail;
+  if (state.messages.some(row => same(row) && (once || row.eventId === eventId))) return;
+  const recent = quietMs && state.messages.find(row => same(row) && now - Date.parse(row.createdAt) < quietMs);
+  if (recent) {
+    // Refresh the target for a burst without resetting a member's read choice.
+    recent.eventId = eventId;
+    return;
+  }
+  state.messages.unshift({id: globalThis.crypto.randomUUID(), from, to, type, objectId, eventId,
+    detail, createdAt: now.toISOString(), readAt: null});
+}
+
+function target(state, row, blocked) {
+  const {type, objectId, eventId, from, to, detail} = row;
+  if (blocked(state, from, to)) return null;
+  if (type === 'response' || type === 'comment') {
+    const post = (state.expressions || []).find(item => item.id === objectId && item.authorId === to);
+    if (!post || post.visibility !== 'members' || post.status !== 'active') return null;
+    const visible = type === 'response'
+      ? (state.responses || []).some(item => item.expressionId === objectId && item.authorId === from && item.kind === detail)
+      : (state.comments || []).some(item => item.id === eventId && item.expressionId === objectId && item.authorId === from && !item.deletedAt);
+    if (!visible) return null;
+    return {text: type === 'response' ? '回应了你的动态：' + detail : '评论了你的动态', href: '#conversation/' + encodeURIComponent(objectId)};
+  }
+  if (type === 'connection-request' || type === 'connection-accepted') {
+    const request = (state.connectionRequests || []).find(item => item.id === eventId);
+    if (!request) return null;
+    if (type === 'connection-request' && request.status === 'pending' && request.from === from && request.to === to) {
+      return {text: '想认识你', href: '#partners/received/' + encodeURIComponent(eventId)};
+    }
+    if (type === 'connection-accepted' && request.from === to && request.to === from &&
+      (state.connections || []).some(item => item.requestId === eventId && !item.endedAt)) {
+      return {text: '接受了你的认识请求', href: '#member/' + encodeURIComponent(from)};
+    }
+    return null;
+  }
+  const action = state.actions.find(item => item.id === objectId);
+  if (!action || blocked(state, to, action.creator)) return null;
+  const href = '#action/' + encodeURIComponent(objectId);
+  if (type === 'action-request' || type === 'action-joined') {
+    const membership = action.members[from];
+    if (action.creator !== to || membership?.request_id !== eventId ||
+      membership.status !== (type === 'action-request' ? 'pending' : 'active')) return null;
+    return {text: type === 'action-request' ? '申请加入你发起的行动' : '加入了你发起的行动', href};
+  }
+  if (type === 'action-result') {
+    const membership = action.members[to];
+    if (action.creator !== from || membership?.request_id !== eventId || membership.status !== detail) return null;
+    return {text: detail === 'active' ? '同意了你的行动加入申请' : '处理了你的行动加入申请：未通过', href};
+  }
+  if (type === 'action-progress' && (action.creator === to || action.members[to]?.status === 'active') &&
+    action.updates.some(item => String(item.id) === eventId)) {
+    return {text: '记录了行动进展', href};
+  }
+  return null;
+}
+
+export function createMessageService({read, write, label, blocked}) {
+  const visible = state => (state.messages || []).filter(row => row.to === state.actor).flatMap(row => {
+    const route = target(state, row, blocked);
+    return route ? [{id: row.id, from: label(row.from), createdAt: row.createdAt, readAt: row.readAt, ...route}] : [];
+  });
+  return {
+    listMessages() { return visible(read()); },
+    unreadMessages() { return visible(read()).filter(row => !row.readAt).length; },
+    markMessagesRead(id, actor) {
+      return write(state => {
+        const ids = new Set(visible(state).filter(row => !id || row.id === id).map(row => row.id));
+        if (id && !ids.has(id)) throw Object.assign(Error('这条消息已不可访问。'), {status: 404});
+        const now = new Date().toISOString();
+        for (const row of state.messages || []) if (ids.has(row.id) && !row.readAt) row.readAt = now;
+      }, actor);
+    }
+  };
+}

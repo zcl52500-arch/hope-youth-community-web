@@ -1,3 +1,4 @@
+import {createMessageService, notify} from './messages.mjs';
 import {createSocialService, blocked} from './social.mjs';
 import {createExpressionService} from './expressions.mjs';
 
@@ -116,6 +117,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
   return {
     ...createExpressionService({read, write, label, blocked}),
     ...createSocialService({read, write, label, identities: DEMO_IDENTITIES}),
+    ...createMessageService({read, write, label, blocked}),
     identity() {
       const id = read().actor;
       return {id, label: label(id)};
@@ -169,6 +171,9 @@ export function createDemoRepository(storage = globalThis.localStorage) {
           request_id: globalThis.crypto.randomUUID(), status: action.mode === JOIN_MODES[0] ? 'active' : 'pending'
         };
         action.members[actor] = membership;
+        if (!current) notify(state, {from: actor, to: action.creator,
+          type: membership.status === 'pending' ? 'action-request' : 'action-joined',
+          objectId: id, eventId: membership.request_id, quietMs: 600000});
         return {...membership};
       });
     },
@@ -198,7 +203,11 @@ export function createDemoRepository(storage = globalThis.localStorage) {
         requireAccess(action.creator === actor);
         const current = Object.hasOwn(action.members, user) ? action.members[user] : null;
         if (!current || current.request_id !== requestId || !['pending', status].includes(current.status)) throw conflict();
-        current.status = status;
+        if (current.status === 'pending') {
+          current.status = status;
+          notify(state, {from: actor, to: user, type: 'action-result', objectId: id, eventId: requestId,
+            detail: status, quietMs: 600000});
+        }
         return {...current};
       });
     },
@@ -215,6 +224,10 @@ export function createDemoRepository(storage = globalThis.localStorage) {
         requireAccess(allowed(action, actor));
         const item = {id: globalThis.crypto.randomUUID(), text: note, by: label(actor)};
         action.updates.unshift(item);
+        const participants = Object.keys(action.members).filter(user => action.members[user].status === 'active');
+        for (const user of [action.creator, ...participants]) {
+          notify(state, {from: actor, to: user, type: 'action-progress', objectId: id, eventId: item.id, quietMs: 120000});
+        }
         return item;
       });
     },

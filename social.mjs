@@ -1,3 +1,5 @@
+import {notify} from './messages.mjs';
+
 export const REACTIONS = Object.freeze(['共鸣', '我也感兴趣', '我可以帮忙']);
 const COOLDOWN = 24 * 60 * 60 * 1000;
 
@@ -73,11 +75,14 @@ export function createSocialService({read, write, label, identities}) {
     },
     setResponse(id, kind, selected, actor) {
       return write(state => {
-        publicExpression(state, id);
+        const post = publicExpression(state, id);
         if (!REACTIONS.includes(kind) || typeof selected !== 'boolean') fail(400, '请选择有效回应。');
         const matches = row => row.expressionId === id && row.authorId === state.actor && row.kind === kind;
         if (!selected) state.responses = (state.responses || []).filter(row => !matches(row));
-        else if (!(state.responses || []).some(matches)) record(state, 'responses', {expressionId: id, authorId: state.actor, kind});
+        else if (!(state.responses || []).some(matches)) {
+          const row = record(state, 'responses', {expressionId: id, authorId: state.actor, kind});
+          notify(state, {from: state.actor, to: post.authorId, type: 'response', objectId: id, eventId: row.id, detail: kind, once: true});
+        }
       }, actor);
     },
     listMyResponses() {
@@ -89,9 +94,10 @@ export function createSocialService({read, write, label, identities}) {
     },
     addComment(id, body, actor) {
       return write(state => {
-        publicExpression(state, id);
+        const post = publicExpression(state, id);
         const row = record(state, 'comments', {expressionId: id, authorId: state.actor, body: clean(body, 280, true),
           replyTo: null, deletedAt: null});
+        notify(state, {from: state.actor, to: post.authorId, type: 'comment', objectId: id, eventId: row.id, quietMs: 120000});
         return row.id;
       }, actor);
     },
@@ -124,8 +130,10 @@ export function createSocialService({read, write, label, identities}) {
         if (existing || connection) fail(409, '已有待处理请求或连接。');
         if ((state.connectionRequests || []).some(row => pair(row, state.actor, id) && row.status === 'rejected' &&
           Date.now() - Date.parse(row.updatedAt) < COOLDOWN)) fail(409, '请求被拒绝后，24 小时内不能重新发起。');
-        return record(state, 'connectionRequests', {from: state.actor, to: id, reason: clean(reason || '', 160),
-          status: 'pending', updatedAt: new Date().toISOString()}).id;
+        const row = record(state, 'connectionRequests', {from: state.actor, to: id, reason: clean(reason || '', 160),
+          status: 'pending', updatedAt: new Date().toISOString()});
+        notify(state, {from: row.from, to: row.to, type: 'connection-request', objectId: row.to, eventId: row.id, quietMs: 600000});
+        return row.id;
       }, actor);
     },
     resolveConnectionRequest(id, decision, actor) {
@@ -138,7 +146,10 @@ export function createSocialService({read, write, label, identities}) {
         if (!toCanDecide && !fromCanWithdraw) fail(403, '没有权限处理此请求。');
         row.status = decision;
         row.updatedAt = new Date().toISOString();
-        if (decision === 'accepted') record(state, 'connections', {from: row.from, to: row.to, requestId: id, endedAt: null});
+        if (decision === 'accepted') {
+          record(state, 'connections', {from: row.from, to: row.to, requestId: id, endedAt: null});
+          notify(state, {from: row.to, to: row.from, type: 'connection-accepted', objectId: row.from, eventId: id});
+        }
       }, actor);
     },
     endConnection(id, actor) {

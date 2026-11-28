@@ -102,3 +102,16 @@ dialog::backdrop{background:#10284088}
 .report-box summary{cursor:pointer}
 .report-box .form{margin-top:.6rem}
 .expression-card + h2{margin-top:1.35rem}
+.inbox{display:inline-flex;align-items:center;gap:.25rem;min-height:42px;padding:.25rem .45rem;border-radius:var(--radius-control);color:var(--blue-ink);text-decoration:none;font-weight:650}
+.unread{border-radius:999px;background:var(--yellow);color:var(--ink);padding:.12rem .42rem;min-width:1.4rem;text-align:center}
+.identity-toast{position:fixed;right:1rem;bottom:1rem;z-index:2;background:var(--ink);color:var(--white);padding:.55rem .8rem;border-radius:var(--radius-control)}
+.guide:not([open]){background:transparent;border:0;padding:.15rem 0}
+.member-hero{display:flex;align-items:center;gap:.85rem;margin:1rem 0}
+.member-avatar{display:grid;place-items:center;width:3.3rem;height:3.3rem;border-radius:50%;background:var(--light-blue);color:var(--blue-ink);font-size:1.3rem;font-weight:700;flex-shrink:0}
+.member-primary{margin:.9rem 0}
+.member-more{max-width:720px;color:var(--muted)}
+.member-more summary,.introduce summary{cursor:pointer}
+.member-more .buttons,.introduce .form{margin-top:.7rem}
+.message-link{color:var(--blue-ink);text-decoration:none}
+.message-link:hover,.member-more summary:hover{text-decoration:underline}
+@media(max-width:450px){.inbox-label{position:absolute;clip-path:inset(50%)}}
