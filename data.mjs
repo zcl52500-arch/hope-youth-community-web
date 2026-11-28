@@ -1,3 +1,5 @@
+import {createExpressionService} from './expressions.mjs';
+
 // Same-browser synthetic collaboration. Local storage is not an access-control boundary.
 export const STORAGE_KEY = 'hope-youth-community-web:demo:v1';
 export const DEMO_IDENTITIES = Object.freeze([
@@ -15,6 +17,7 @@ function emptyProfile(label) {
 function initialState() {
   return {
     actor: 'demo-a',
+    expressions: [],
     profiles: Object.fromEntries(DEMO_IDENTITIES.map(({id, label}) => [id, emptyProfile(label)])),
     interests: {
       'demo-b': {id: 'demo-interest-1', content: '想学习拍摄短片，寻找愿意互相交流作品的伙伴。'},
@@ -110,6 +113,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
   };
 
   return {
+    ...createExpressionService({read, write, label}),
     identity() {
       const id = read().actor;
       return {id, label: label(id)};

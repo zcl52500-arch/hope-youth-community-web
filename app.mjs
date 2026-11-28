@@ -1,4 +1,5 @@
 import {createDemoRepository, DEMO_IDENTITIES, KINDS, JOIN_MODES, STORAGE_KEY} from './data.mjs';
+import {TOPICS, MAX_EXPRESSION_LENGTH} from './expressions.mjs';
 import './pwa.mjs';
 
 const repository = createDemoRepository();
@@ -7,6 +8,8 @@ const identity = document.querySelector('#identity');
 const message = document.querySelector('#message');
 const resetDialog = document.querySelector('#reset-dialog');
 let filter = '';
+let homeView = 'all';
+let homeLimit = 20;
 let listView = 'discover';
 let cursor;
 let expanded = [];
@@ -74,6 +77,7 @@ function form(submitLabel, handler, ...children) {
 }
 function route() {
   const value = location.hash.slice(1);
+  if (value === 'share' || value.startsWith('share/')) return {name: 'share', id: value.slice(6), nav: 'home'};
   if (value.startsWith('action/')) return {name: 'action', id: decodeURIComponent(value.slice(7)), nav: 'actions'};
   if (['home', 'partners', 'actions', 'profile', 'create'].includes(value)) {
     return {name: value, nav: value === 'create' ? 'actions' : value};
@@ -84,26 +88,107 @@ function actionCard(item) {
   return card(pill(item.kind, kindTone(item.kind)), pill(item.mode, 'green'), node('h3', {}, link(item.title, actionUrl(item.id))),
     text(item.summary), text('发起者 · ' + item.owner, 'meta'));
 }
-async function discovery(home) {
-  const result = await repository.listActions({view: home ? 'discover' : listView, kind: home ? filter || undefined : undefined, cursor});
+function feedFilter(choices, selected, change, label) {
+  return node('div', {class: 'buttons filters', 'aria-label': label}, choices.map(([value, name]) =>
+    button(name, () => change(value), {'aria-pressed': String(selected === value)})));
+}
+
+function expressionCard(item, actor) {
+  const time = new Intl.DateTimeFormat('zh-CN', {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(item.createdAt));
+  const status = item.status === 'withdrawn' ? '已撤回' : item.visibility === 'private' ? '仅自己可见' : '';
+  const controls = item.mine && item.status === 'active' ? buttons(
+    link('编辑动态', '#share/' + encodeURIComponent(item.id), 'link'),
+    button('撤回动态', () => perform(async () => {
+      repository.withdrawExpression(item.id, actor);
+      await render();
+    }, '动态已撤回。'))
+  ) : null;
+  return node('article', {class: 'card expression-card'},
+    node('div', {class: 'expression-meta'}, node('strong', {}, item.author), node('time', {datetime: item.createdAt}, time),
+      item.topic ? pill(item.topic, 'green') : null, status ? pill(status, 'yellow') : null),
+    text(item.body, 'expression-body'), controls);
+}
+
+function home() {
+  const mine = homeView === 'mine';
+  const actor = repository.identity().id;
+  const entries = homeView === 'actions' ? [] : repository.listExpressions({mine})
+    .map(item => ({time: item.createdAt, render: () => expressionCard(item, actor)}));
+  if (homeView === 'all' || homeView === 'actions') {
+    let after;
+    do {
+      const result = repository.listActions({kind: homeView === 'actions' ? filter || undefined : undefined, cursor: after});
+      entries.push(...result.items.map(item => ({time: item.created_at, render: () => actionCard(item)})));
+      after = result.cursor;
+    } while (after);
+  }
+  entries.sort((a, b) => b.time.localeCompare(a.time));
+  const select = feedFilter([['all', '全部'], ['expressions', '动态'], ['actions', '行动'], ['mine', '我的动态']],
+    homeView, value => {
+      homeView = value;
+      filter = '';
+      homeLimit = 20;
+      render();
+    }, '内容筛选');
+  const kinds = homeView === 'actions' ? feedFilter([['', '全部类型'], ...KINDS.map(kind => [kind, kind])],
+    filter, value => {
+      filter = value;
+      homeLimit = 20;
+      render();
+    }, '行动筛选') : null;
+  return node('div', {}, node('section', {class: 'hero'}, node('h1', {}, '今天，想做点什么？'),
+    text('从一个兴趣开始，遇见伙伴，一起把想法变成行动。'),
+    buttons(link('分享一下', '#share', 'primary'), link('发起一件事', '#create', 'secondary'))),
+    node('h2', {}, '正在发生'), select, kinds,
+    entries.length ? node('div', {class: 'feed'}, entries.slice(0, homeLimit).map(item => item.render())) :
+      card(text(mine ? '你还没有动态。也可以先保存一条仅自己可见的记录。' : '暂无符合条件的内容。')),
+    entries.length > homeLimit ? button('加载更多', () => {homeLimit += 20; render();}) : null);
+}
+
+async function discovery() {
+  const result = await repository.listActions({view: listView, cursor});
   const items = expanded.concat(result.items);
-  const heading = home ? node('section', {class: 'hero'}, node('div', {}, node('h1', {}, '今天，想做点什么？'),
-    text('从一个兴趣开始，遇见伙伴，一起把想法变成行动。'), create())) : title('一起行动', create());
-  const choices = home ? [['', '全部'], ...KINDS.map(kind => [kind, kind])] :
-    [['discover', '全部'], ['mine', '我发起的'], ['participating', '我参与的'], ['saved', '收藏']];
-  const selection = home ? filter : listView;
-  const filters = node('div', {class: 'buttons filters', 'aria-label': '行动筛选'}, choices.map(([value, label]) =>
-    button(label, () => {
-      if (home) filter = value;
-      else listView = value;
+  const filters = feedFilter([['discover', '全部'], ['mine', '我发起的'], ['participating', '我参与的'], ['saved', '收藏']],
+    listView, value => {
+      listView = value;
       expanded = [];
       cursor = undefined;
       render();
-    }, {'aria-pressed': String(selection === value)})));
-  return node('div', {}, heading, home ? node('h2', {}, '正在发生') : null, filters,
+    }, '行动筛选');
+  return node('div', {}, title('一起行动', create()), filters,
     items.length ? grid(items.map(actionCard)) : card(text('暂无行动。可以试试其他筛选，或发起一个想法。')),
-    result.cursor ? button('加载更多行动', () => { expanded = items; cursor = result.cursor; render(); }) : null);
+    result.cursor ? button('加载更多行动', () => {expanded = items; cursor = result.cursor; render();}) : null);
 }
+
+function expressionEditor(id) {
+  const item = id ? repository.getOwnExpression(decodeURIComponent(id)) : null;
+  if (item?.status === 'withdrawn') throw Error('这条动态已撤回。');
+  const actor = repository.identity().id;
+  const topic = dropdown('topic', ['不选话题', ...TOPICS]);
+  topic.options[0].value = '';
+  topic.value = item?.topic || '';
+  const visibility = node('select', {name: 'visibility'},
+    node('option', {value: 'private'}, '仅自己可见'),
+    node('option', {value: 'members'}, '共同体成员可见'));
+  visibility.value = item?.visibility || 'private';
+  const editor = form('保存私人记录', fields => {
+    const saved = item ? repository.editExpression(item.id, fields, actor) : repository.createExpression(fields, actor);
+    location.hash = '#home';
+    homeView = saved.visibility === 'private' ? 'mine' : 'all';
+    homeLimit = 20;
+    flash(saved.visibility === 'private' ? '已保存，仅当前体验身份可见。' : '动态已发布，其他体验身份可见。');
+  }, control('写点什么', area('body', item?.body || '', MAX_EXPRESSION_LENGTH, true)),
+    node('div', {class: 'expression-options'}, control('话题（可选）', topic), control('可见范围', visibility)),
+    text('可以只写一句。请使用虚构信息。', 'muted'));
+  const submit = editor.querySelector('button[type=submit]');
+  function updateLabel() {
+    submit.textContent = item ? '保存修改' : visibility.value === 'private' ? '保存私人记录' : '发布动态';
+  }
+  visibility.addEventListener('change', updateLabel);
+  updateLabel();
+  return node('section', {}, title(item ? '编辑动态' : '分享一下', link('返回正在发生', '#home')), editor);
+}
+
 function createPage() {
   return node('div', {}, title('发起一件事'),
     form('发布演示行动', async values => {
@@ -274,7 +359,8 @@ async function render(focus = false) {
       if (item.dataset.route === current.nav) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
     });
-    const view = current.name === 'home' ? await discovery(true) : current.name === 'actions' ? await discovery(false) :
+    const view = current.name === 'home' ? home() : current.name === 'actions' ? await discovery() :
+      current.name === 'share' ? expressionEditor(current.id) :
       current.name === 'action' ? await detail(current.id) : current.name === 'create' ? createPage() :
         current.name === 'partners' ? await partners() : await profile();
     if (attempt !== renderId) return;
@@ -296,6 +382,8 @@ await perform(async () => { identity.value = (await repository.identity()).id; }
 identity.addEventListener('change', () => perform(async () => {
   content.replaceChildren();
   await repository.switchIdentity(identity.value);
+  homeView = 'all';
+  homeLimit = 20;
   resetList();
   await render(true);
 }, '已切换体验身份。'));
@@ -321,6 +409,8 @@ resetDialog.addEventListener('close', () => {
   if (resetDialog.returnValue !== 'reset') return;
   perform(async () => {
     await repository.reset();
+    homeView = 'all';
+    homeLimit = 20;
     resetList();
     identity.value = (await repository.identity()).id;
     location.hash = '#home';
