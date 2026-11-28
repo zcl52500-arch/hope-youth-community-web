@@ -55,11 +55,11 @@ function target(state, row, blocked) {
   const href = '#action/' + encodeURIComponent(objectId);
   if (type === 'practice-invite' || type === 'practice-invite-result') {
     const invitation = (state.practiceInvitations || []).find(item => item.id === eventId && item.actionId === objectId);
-    if (!invitation || !action.micro) return null;
+    if (!invitation) return null;
     if (type === 'practice-invite' && invitation.from === from && invitation.to === to &&
-        invitation.status === 'pending' && action.micro.status === 'open') return {text: '邀请你一起做件事', href};
+        invitation.status === 'pending' && (!action.micro || action.micro.status === 'open')) return {text: '邀请你一起做件事', href};
     if (type === 'practice-invite-result' && invitation.from === to && invitation.to === from && invitation.status === detail) {
-      return {text: detail === 'accepted' ? '接受了你的微行动邀请' : '谢绝了你的微行动邀请', href};
+      return {text: detail === 'accepted' ? '接受了你的行动邀请' : '谢绝了你的行动邀请', href};
     }
     return null;
   }

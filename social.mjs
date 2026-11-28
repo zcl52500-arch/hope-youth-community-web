@@ -57,7 +57,7 @@ export function createSocialService({read, write, label, identities}) {
     },
     getConversation(id) {
       const state = read();
-      const expression = publicExpression(state, id);
+      const {offerIds, ...expression} = publicExpression(state, id);
       const reactions = (state.responses || []).filter(row => row.expressionId === id && visibleContributor(state, expression, row.authorId));
       const comments = (state.comments || []).filter(row => row.expressionId === id && !row.deletedAt &&
         visibleContributor(state, expression, row.authorId));

@@ -1,3 +1,4 @@
+import {createOfferService} from './connections.mjs';
 import {createPracticeService, canSeeAction, pendingInvite} from './practice.mjs';
 import {createMessageService, notify} from './messages.mjs';
 import {createSocialService, blocked} from './social.mjs';
@@ -116,6 +117,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
   };
 
   return {
+    ...createOfferService({read, write, label, blocked}),
     ...createExpressionService({read, write, label, blocked}),
     ...createSocialService({read, write, label, identities: DEMO_IDENTITIES}),
     ...createMessageService({read, write, label, blocked}),
@@ -167,7 +169,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
       return write((state, actor) => {
         const action = actionById(state, id);
         if (action.micro && action.micro.status !== 'open') throw conflict('这件事已结束或取消。');
-        if (action.micro && pendingInvite(state, id, actor)) throw conflict('请先选择是否接受邀请。');
+        if (pendingInvite(state, id, actor)) throw conflict('请先选择是否接受邀请。');
         if (action.creator === actor) throw conflict('不能申请自己发起的行动');
         const current = action.members[actor];
         if (current?.status === 'rejected') throw conflict('此申请未通过，暂不能再次提交');

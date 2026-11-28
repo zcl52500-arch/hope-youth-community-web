@@ -196,3 +196,7 @@ main > section, main > div { max-width: 56rem; }
 .byline .author-mark { display:inline-block; font-size:.75rem; color:var(--blue-ink); background:var(--light-blue); border-radius:1rem; padding:0 .36rem; }
 .post-time summary { cursor:pointer; }
 .reactions button[aria-pressed=true] { background:var(--light-green); color:var(--green-ink); }
+.offer-section .card { margin-block: .55rem; }
+.offer-links { display: flex; flex-wrap: wrap; gap: .25rem; overflow-wrap: anywhere; }
+.match-reasons { padding-inline-start: 1.2rem; color: var(--green-ink); overflow-wrap: anywhere; }
+.invitation-panel:empty, .offer-links:empty { display: none; }

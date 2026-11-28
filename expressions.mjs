@@ -1,3 +1,4 @@
+import {offerLinks} from './connections.mjs';
 import {MAX_IMAGES} from './attachments.mjs';
 
 export const TOPICS = Object.freeze(['随便聊聊', '找个搭子', '分享日常', '寻求帮助', '兴趣交流', '一个想法']);
@@ -28,8 +29,8 @@ function owned(state, id) {
 }
 
 export function createExpressionService({read, write, label, blocked}) {
-  function view(row, actor) {
-    return {...row, imageIds: row.status === 'active' ? row.imageIds || [] : [], author: label(row.authorId), mine: row.authorId === actor};
+  function view({offerIds, ...row}, actor) {
+    return {...row, ...(row.authorId === actor ? {offerIds} : {}), imageIds: row.status === 'active' ? row.imageIds || [] : [], author: label(row.authorId), mine: row.authorId === actor};
   }
 
   return {
@@ -53,7 +54,7 @@ export function createExpressionService({read, write, label, blocked}) {
       const values = fields(input);
       return write((state, actor) => {
         const now = new Date().toISOString();
-        const row = {...values, id: globalThis.crypto.randomUUID(), authorId: actor, status: 'active',
+        const row = {...values, offerIds: offerLinks(state, actor, input.offerIds), id: globalThis.crypto.randomUUID(), authorId: actor, status: 'active',
           createdAt: now, updatedAt: now, actionId: null};
         state.expressions ??= [];
         state.expressions.unshift(row);
@@ -65,7 +66,7 @@ export function createExpressionService({read, write, label, blocked}) {
         const row = owned(state, id);
         if (row.status === 'withdrawn') throw failure(409, '已撤回的动态无法编辑。');
         const values = fields({...input, imageIds: input.imageIds ?? row.imageIds});
-        Object.assign(row, values, {updatedAt: new Date().toISOString()});
+        Object.assign(row, values, {offerIds: offerLinks(state, actor, input.offerIds ?? row.offerIds), updatedAt: new Date().toISOString()});
         return view(row, actor);
       }, expectedActor);
     },

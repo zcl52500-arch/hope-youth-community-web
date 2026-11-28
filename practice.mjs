@@ -1,3 +1,4 @@
+import {isSharedOffer} from './connections.mjs';
 import {blocked, publicExpression} from './social.mjs';
 import {notify} from './messages.mjs';
 
@@ -34,12 +35,16 @@ export function createPracticeService({read, write, actionById, label}) {
     return row;
   }
   function candidates(state, action) {
-    const origin = sourceFor(state, action.micro.sourceId, action.creator);
-    if (!origin) return [];
-    const responders = (state.responses || []).filter(row => row.expressionId === origin.id &&
+    const origin = sourceFor(state, action.micro?.sourceId, action.creator);
+    const responders = (state.responses || []).filter(row => origin && row.expressionId === origin.id &&
       ['我也感兴趣', '我可以帮忙'].includes(row.kind));
-    const comments = (state.comments || []).filter(row => row.expressionId === origin.id && !row.deletedAt);
+    const comments = (state.comments || []).filter(row => origin && row.expressionId === origin.id && !row.deletedAt);
     const ids = new Set([...responders, ...comments].map(row => row.authorId));
+    for (const row of state.offers || []) if (isSharedOffer(row)) ids.add(row.ownerId);
+    for (const row of state.connections || []) {
+      if (!row.endedAt && row.from === state.actor) ids.add(row.to);
+      if (!row.endedAt && row.to === state.actor) ids.add(row.from);
+    }
     return [...ids].filter(id => id !== state.actor && !blocked(state, state.actor, id) &&
       !action.members[id] && !(state.practiceInvitations || []).some(row => row.actionId === action.id && row.to === id));
   }
@@ -96,17 +101,31 @@ export function createPracticeService({read, write, actionById, label}) {
           .map(row => ({id: row.id, name: label(row.to), status: row.status})) : []
       };
     },
+    getActionInvitations(id) {
+      const state = read();
+      const action = actionById(state, id);
+      const mine = action.creator === state.actor;
+      const known = id => !blocked(state, state.actor, id);
+      const invitation = known(action.creator) && pendingInvite(state, id, state.actor);
+      return {
+        invitation: invitation ? {id: invitation.id} : null,
+        candidates: mine && (!action.micro || action.micro.status === 'open') ? candidates(state, action).map(id => ({id, name: label(id)})) : [],
+        sent: mine ? (state.practiceInvitations || []).filter(row => row.actionId === id && known(row.to))
+          .map(row => ({id: row.id, name: label(row.to), status: row.status})) : []
+      };
+    },
     listPracticeInvitations() {
       const state = read();
       return (state.practiceInvitations || []).filter(row => row.to === state.actor && row.status === 'pending').flatMap(row => {
         const action = state.actions.find(item => item.id === row.actionId);
-        return action?.micro?.status === 'open' && canSeeAction(state, action) ? [{id: row.id, actionId: action.id,
+        return action && (!action.micro || action.micro.status === 'open') && !blocked(state, state.actor, action.creator) ? [{id: row.id, actionId: action.id,
           title: action.title, name: label(action.creator)}] : [];
       });
     },
     inviteToPractice(id, ids, actor) {
       return write(state => {
-        const action = activePractice(state, id);
+        const action = actionById(state, id);
+        if (action.micro && action.micro.status !== 'open') fail(409, '这件事已结束或取消。');
         if (action.creator !== state.actor) fail(403, '只有发起者可以邀请。');
         const selected = new Set(Array.isArray(ids) ? ids : [ids]);
         const eligible = candidates(state, action);
@@ -124,7 +143,8 @@ export function createPracticeService({read, write, actionById, label}) {
       return write(state => {
         const row = (state.practiceInvitations || []).find(item => item.id === id && item.to === state.actor);
         if (!row || blocked(state, row.from, row.to)) fail(404, '找不到这条邀请。');
-        const action = activePractice(state, row.actionId);
+        const action = actionById(state, row.actionId);
+        if (action.micro && action.micro.status !== 'open') fail(409, '这件事已结束或取消。');
         if (!['accepted', 'declined'].includes(decision) || row.status !== 'pending') fail(409, '这条邀请已处理或不可用。');
         row.status = decision;
         row.decidedAt = new Date().toISOString();

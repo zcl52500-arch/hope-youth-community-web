@@ -1,3 +1,4 @@
+import {OFFER_TYPES} from './connections.mjs';
 import {createAttachmentStore, IMAGE_ACCEPT, MAX_IMAGES, prepareImage} from './attachments.mjs';
 import {createDemoRepository, DEMO_IDENTITIES, KINDS, JOIN_MODES, STORAGE_KEY} from './data.mjs';
 import {TOPICS, MAX_EXPRESSION_LENGTH} from './expressions.mjs';
@@ -211,6 +212,9 @@ function expressionCard(item, actor, interaction) {
         })) : null,
         interaction && !item.mine ? reportBox('expression', item.id, actor) : null)),
     item.body ? text(item.body, 'expression-body') : null, expressionImages(item),
+    node('div', {class: 'offer-links'}, repository.getExpressionOffers(item.id).map(row =>
+      item.mine && row.visibility === 'private' ? pill('私人关联 · ' + offerName(row)) :
+        link(offerName(row), memberUrl(item.authorId) + '/offers', 'link'))),
     item.topic ? pill(item.topic, 'green') : null, status ? pill(status, 'yellow') : null,
     interaction || (publiclyVisible ? buttons(link('看动态', conversationUrl(item.id), 'link')) : null));
 }
@@ -371,15 +375,25 @@ function expressionEditor(id) {
     node('option', {value: 'members'}, '共同体成员可见'));
   visibility.value = item?.visibility || 'private';
   const picker = imagePicker(item);
+  const offers = repository.listOwnOffers();
+  const associations = offers.length ? node('details', {class: 'practice-options'},
+    node('summary', {}, '关联我的表达（可选）'),
+    text('只有在动态与表达均公开时，其他成员才能看到关联。', 'muted'),
+    node('div', {class: 'candidate-list'}, offers.map(row => {
+      const check = node('input', {type: 'checkbox', name: 'offer-' + row.id});
+      check.checked = item?.offerIds?.includes(row.id) || false;
+      return control(offerName(row), check);
+    }))) : null;
   const editor = form('保存私人记录', async fields => {
+    const offerIds = Object.keys(fields).filter(key => key.startsWith('offer-')).map(key => key.slice(6));
     const saved = await picker.save(imageIds => item
-      ? repository.editExpression(item.id, {...fields, imageIds}, actor)
-      : repository.createExpression({...fields, imageIds}, actor));
+      ? repository.editExpression(item.id, {...fields, imageIds, offerIds}, actor)
+      : repository.createExpression({...fields, imageIds, offerIds}, actor));
     location.hash = '#home';
     homeView = saved.visibility === 'private' ? 'mine' : 'all';
     homeLimit = 20;
     flash(saved.visibility === 'private' ? '已保存，仅当前体验身份可见。' : '动态已发布，其他体验身份可见。');
-  }, control('写点什么', area('body', item?.body || '', MAX_EXPRESSION_LENGTH)), picker.element,
+  }, control('写点什么', area('body', item?.body || '', MAX_EXPRESSION_LENGTH)), picker.element, associations,
     node('div', {class: 'expression-options'}, control('话题（可选）', topic), control('可见范围', visibility)),
     text('可以只写一句，也可以只放图片。', 'muted'));
   const submit = editor.querySelector('button[type=submit]');
@@ -422,11 +436,7 @@ function practiceEditor(sourceId) {
       text('名称和说明对演示成员可见，安排仅向参与者和待回应的受邀者显示。请勿填写真实地点或联系方式。', 'muted')));
 }
 
-function practicePanel(item, practice, actor, mutate) {
-  const id = item.id;
-  const arrangement = practice.time !== null ? node('div', {},
-    text('时间 · ' + (practice.time || '大家一起商量')),
-    text('地点 · ' + (practice.place || '大家一起商量'))) : text('加入后可查看时间和地点。', 'muted');
+function invitationPanel(id, practice, actor, mutate) {
   const invitation = practice.invitation ? card(node('h3', {}, '有人邀请你一起做'),
     text('你可以接受、谢绝或暂不回应。', 'muted'),
     buttons(button('接受邀请', () => mutate(() => repository.decidePracticeInvitation(practice.invitation.id, 'accepted', actor),
@@ -436,11 +446,22 @@ function practicePanel(item, practice, actor, mutate) {
   const inviteForm = practice.candidates.length ? form('发送邀请', fields => mutate(
     () => repository.inviteToPractice(id, Object.keys(fields).map(key => key.slice(7)), actor),
     '已发送邀请，受邀者仍需自行回应。'),
-    text('只邀请你勾选的成员。回应和评论不会自动算作参加。', 'muted'),
+    text('只邀请你勾选的成员。候选包括伙伴、公开表达的成员及来源动态互动者。', 'muted'),
     node('div', {class: 'candidate-list'}, practice.candidates.map(person =>
       control(person.name, node('input', {type: 'checkbox', name: 'invite-' + person.id}))))) : null;
+  return node('div', {class: 'invitation-panel'}, invitation,
+    inviteForm ? node('section', {}, node('h3', {}, '邀请伙伴'), inviteForm) : null,
+    practice.sent.length ? node('section', {}, node('h3', {}, '邀请状态'),
+      node('ul', {}, practice.sent.map(row => node('li', {}, row.name + ' · ' + inviteStatus[row.status])))) : null);
+}
+
+function practicePanel(item, practice, actor, mutate) {
+  const id = item.id;
+  const arrangement = practice.time !== null ? node('div', {},
+    text('时间 · ' + (practice.time || '大家一起商量')),
+    text('地点 · ' + (practice.place || '大家一起商量'))) : text('加入后可查看时间和地点。', 'muted');
   return node('div', {class: 'practice-panel'},
-    invitation,
+    invitationPanel(id, practice, actor, mutate),
     node('h2', {}, '一起商量'),
     card(arrangement, practice.theme ? text('兴趣主题 · ' + practice.theme) : null,
       practice.size ? text('预计人数 · ' + practice.size) : null, practice.help ? text('希望得到的帮助 · ' + practice.help) : null,
@@ -454,9 +475,6 @@ function practicePanel(item, practice, actor, mutate) {
     practice.arrangements.length ? node('details', {class: 'practice-options'}, node('summary', {}, '查看协商记录'),
       node('ul', {}, practice.arrangements.map(row => node('li', {}, row.author + ' · ' +
         (row.time || '时间待商量') + ' · ' + (row.place || '地点待商量'))))) : null,
-    inviteForm ? node('section', {}, node('h3', {}, '邀请感兴趣的伙伴'), inviteForm) : null,
-    practice.sent.length ? node('section', {}, node('h3', {}, '邀请状态'),
-      node('ul', {}, practice.sent.map(row => node('li', {}, row.name + ' · ' + inviteStatus[row.status])))) : null,
     practice.canClose ? node('details', {class: 'practice-options'}, node('summary', {}, '结束或取消这件事'),
       buttons(button('标记已结束', () => mutate(() => repository.closePractice(id, 'ended', actor), '微行动已结束。')),
       button('取消微行动', () => mutate(() => repository.closePractice(id, 'cancelled', actor), '微行动已取消。')))) : null);
@@ -470,7 +488,8 @@ async function detail(id) {
   const actor = repository.identity().id;
   const practice = item.micro ? repository.getPractice(id) : null;
   const mutate = (work, notice) => perform(async () => {await work(); await render();}, notice);
-  const participation = !item.mine && !item.rejected && !practice?.invitation
+  const invites = practice || repository.getActionInvitations(id);
+  const participation = !item.mine && !item.rejected && !invites.invitation
     ? item.joined || item.requested
       ? button(item.joined ? '退出行动' : '撤回申请', () => mutate(() => repository.leave(id, item.requestId, actor),
         item.joined ? '已退出行动。' : '已撤回申请。'))
@@ -506,7 +525,7 @@ async function detail(id) {
     buttons(participation,
       button(item.interested ? '取消兴趣' : '表达兴趣', () => mutate(() => repository.setReaction(id, 'interested', !item.interested))),
       button(item.saved ? '取消收藏' : '收藏行动', () => mutate(() => repository.setReaction(id, 'saved', !item.saved))))),
-    practice ? practicePanel(item, practice, actor, mutate) : null,
+    practice ? practicePanel(item, practice, actor, mutate) : invitationPanel(id, invites, actor, mutate),
     requestBlock ? node('section', {}, node('h2', {}, '参与申请'),
       requestCards.length ? grid(requestCards) : text('暂无待审核申请。', 'muted')) : null,
     node('section', {}, node('h2', {}, practice ? '讨论与进展' : '行动进展'),
@@ -601,6 +620,8 @@ function memberPage(id, view) {
     card(text('你已屏蔽这位成员。'), button('解除屏蔽', () => changeAndRender(
       () => repository.unblockMember(id, actor), '已解除屏蔽。'))));
   const person = repository.getPublicMember(id);
+  if (view === 'offers') return node('section', {}, title(person.name + '的公开表达',
+    link('返回成员页', memberUrl(id), 'secondary')), publicOffers(id, true));
   if (view === 'posts') {
     const rows = repository.listExpressions().filter(row => row.authorId === id);
     return node('section', {}, title(person.name + '的公开动态', link('返回成员页', memberUrl(id), 'secondary')),
@@ -646,6 +667,8 @@ function memberPage(id, view) {
     node('header', {class: 'member-hero'}, avatar(person.name),
       node('div', {}, node('h1', {}, person.name), pill(status, linked ? 'green' : 'blue'))),
     card(node('h2', {}, '关于我'), text(person.content || '这位演示成员还没有公开介绍。')),
+    publicOffers(id, true),
+    buttons(link('查看公开动态', memberUrl(id) + '/posts', 'secondary'), person.mine ? null : startPractice()),
     node('div', {class: 'member-primary'}, primary), more);
 }
 
@@ -678,14 +701,18 @@ function partners(view = '', focus) {
   const search = node('input', {type: 'search', placeholder: '搜索演示伙伴', maxlength: 80});
   const results = node('div');
   function refresh() {
-    const rows = repository.discoverMembers(search.value);
+    const rows = repository.discoverOffers(repository.discoverMembers(), search.value);
     results.replaceChildren(rows.length ? grid(rows.map(row => card(byline(row.name, row.id),
-      text(row.content || '尚未发布公开资料。'), link('认识一下', memberUrl(row.id), 'link')))) : card(text('没有匹配的伙伴。')));
+      row.content ? text(row.content) : null,
+      row.matches.length ? node('ul', {class: 'match-reasons'}, row.matches.map(match =>
+        node('li', {}, match.reason + ' · ' + match.key + (match.content ? '：' + match.content : '')))) : null,
+      row.entries.length ? link('查看公开表达', memberUrl(row.id) + '/offers', 'link') : null,
+      link('认识一下', memberUrl(row.id), 'link')))) : card(text('没有匹配的伙伴。')));
   }
   search.addEventListener('input', refresh);
   refresh();
   return node('section', {}, title('认识伙伴', link('发布公开资料', '#profile', 'primary')), tabs,
-    text('发现演示成员主动公开的兴趣、需求、技能与经验。', 'muted'),
+    text('这里会说明你们有哪些共同兴趣，或哪些经验与需求有关。是否联系或一起做件事，由你们决定。', 'muted'),
     node('div', {class: 'filters'}, control('按关键词查找', search)), results);
 }
 
@@ -779,6 +806,52 @@ function publicationEditor(publication, actor) {
     editor, current);
 }
 
+const offerName = row => row.content || row.tags.join('、');
+
+function publicOffers(id, posts) {
+  const rows = repository.listSharedOffers(id);
+  if (!rows.length) return null;
+  return node('section', {}, node('h2', {}, '兴趣、需求与资源'),
+    grid(rows.map(row => card(pill(OFFER_TYPES[row.type], 'green'), text(row.content),
+      row.tags.length ? text(row.tags.join(' · '), 'muted') : null,
+      posts ? node('div', {class: 'offer-links'}, repository.listOfferPosts(row.id).map(post =>
+        link(post.body || '查看关联图片动态', conversationUrl(post.id), 'link'))) : null))));
+}
+
+function offerEditor(row, actor) {
+  const type = node('select', {name: 'type'}, Object.entries(OFFER_TYPES).map(([key, label]) =>
+    node('option', {value: key}, label)));
+  type.value = row?.type || 'interest';
+  const visibility = node('select', {name: 'visibility'}, node('option', {value: 'private'}, '仅自己可见'),
+    node('option', {value: 'members'}, '共同体成员可发现'));
+  visibility.value = row?.visibility || 'private';
+  const confirm = node('input', {type: 'checkbox', name: 'confirm', value: 'yes'});
+  const confirmation = node('div', {class: 'candidate-list'}, control('我同意这条内容在共同体内被搜索和匹配', confirm));
+  function update() {
+    confirmation.hidden = visibility.value !== 'members';
+    confirm.required = !confirmation.hidden;
+    confirm.checked = false;
+  }
+  visibility.addEventListener('change', update);
+  update();
+  return form(row ? '保存表达修改' : '保存表达', fields => changeAndRender(
+    () => repository.saveOffer({...fields, id: row?.id}, actor), '已保存表达及可见范围。'),
+  control('表达类型', type), control('说一句（可选）', area('content', row?.content || '', 240)),
+  control('标签（可选，用逗号隔开）', input('tags', row?.tags.join('，') || '', 120)),
+  control('谁可以看到', visibility), confirmation);
+}
+
+function ownOffers(actor) {
+  const rows = repository.listOwnOffers();
+  return node('section', {class: 'offer-section'}, node('h2', {}, '我的兴趣、需求与资源'),
+    text('选你现在想说的就好。每条表达单独设置可见范围。', 'muted'),
+    node('details', {class: 'practice-options'}, node('summary', {}, '添加一条表达'), offerEditor(null, actor)),
+    ...rows.map(row => card(pill(OFFER_TYPES[row.type]), pill(row.visibility === 'members' ? '共同体可发现' : '仅自己可见', 'green'),
+      text(offerName(row)), row.content && row.tags.length ? text(row.tags.join(' · '), 'muted') : null,
+      node('details', {class: 'practice-options'}, node('summary', {}, '编辑表达'), offerEditor(row, actor),
+        button('删除表达', () => changeAndRender(() => repository.deleteOffer(row.id, actor), '已删除表达及其动态关联。'))))));
+}
+
 async function profile() {
   const actor = repository.identity().id;
   const mine = repository.getProfile();
@@ -799,6 +872,7 @@ async function profile() {
   return node('div', {}, title('我的空间'),
     buttons(link('我的动态', '#my-expressions', 'secondary'), link('我的回应', '#responses', 'secondary'),
       link('我的伙伴', '#partners/connections', 'secondary'), link('有人想认识你', '#partners/received', 'secondary')),
+    ownOffers(actor),
     node('h2', {}, '个人成长档案'), text('此处只保存私人档案。其他演示身份无法在网页体验中看到这些字段。', 'muted'),
     archive.editor,
     publicationEditor(publication, actor),
