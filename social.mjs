@@ -61,6 +61,7 @@ export function createSocialService({read, write, label, identities}) {
       const reactions = (state.responses || []).filter(row => row.expressionId === id && visibleContributor(state, expression, row.authorId));
       const comments = (state.comments || []).filter(row => row.expressionId === id && !row.deletedAt &&
         visibleContributor(state, expression, row.authorId));
+      const visibleComments = new Map(comments.map(row => [row.id, row]));
       const mine = expression.authorId === state.actor;
       return {
         expression: {...expression, author: label(expression.authorId), mine},
@@ -68,9 +69,11 @@ export function createSocialService({read, write, label, identities}) {
           kind, selected: reactions.some(row => row.kind === kind && row.authorId === state.actor),
           members: mine ? reactions.filter(row => row.kind === kind).map(row => ({id: row.authorId, name: label(row.authorId)})) : []
         })),
-        comments: comments.map(row => ({
-          ...row, author: label(row.authorId), canDelete: mine || row.authorId === state.actor
-        }))
+        comments: comments.map(({replyTo, ...row}) => {
+          const parent = visibleComments.get(replyTo);
+          return {...row, author: label(row.authorId), canDelete: mine || row.authorId === state.actor,
+            reply: parent ? {id: parent.id, author: label(parent.authorId)} : null};
+        })
       };
     },
     setResponse(id, kind, selected, actor) {
@@ -92,12 +95,18 @@ export function createSocialService({read, write, label, identities}) {
       return (state.responses || []).filter(row => row.authorId === state.actor && visible.has(row.expressionId))
         .map(row => ({...row, body: visible.get(row.expressionId).body}));
     },
-    addComment(id, body, actor) {
+    addComment(id, body, actor, replyTo = null) {
       return write(state => {
         const post = publicExpression(state, id);
+        const parent = replyTo && (state.comments || []).find(row => row.id === replyTo && row.expressionId === id &&
+          !row.deletedAt && visibleContributor(state, post, row.authorId));
+        if (replyTo && !parent) fail(404, '这条评论已不可回复。');
         const row = record(state, 'comments', {expressionId: id, authorId: state.actor, body: clean(body, 280, true),
-          replyTo: null, deletedAt: null});
-        notify(state, {from: state.actor, to: post.authorId, type: 'comment', objectId: id, eventId: row.id, quietMs: 120000});
+          replyTo, deletedAt: null});
+        if (parent?.authorId !== post.authorId) notify(state, {from: state.actor, to: post.authorId, type: 'comment', objectId: id, eventId: row.id, quietMs: 120000});
+        if (parent && parent.authorId !== state.actor) {
+          notify(state, {from: state.actor, to: parent.authorId, type: 'comment-reply', objectId: id, eventId: row.id});
+        }
         return row.id;
       }, actor);
     },

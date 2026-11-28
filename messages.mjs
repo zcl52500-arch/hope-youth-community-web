@@ -19,6 +19,16 @@ export function notify(state, {from, to, type, objectId, eventId, detail = '', q
 function target(state, row, blocked) {
   const {type, objectId, eventId, from, to, detail} = row;
   if (blocked(state, from, to)) return null;
+  if (type === 'comment-reply') {
+    const post = (state.expressions || []).find(item => item.id === objectId);
+    if (!post || post.visibility !== 'members' || post.status !== 'active' ||
+        blocked(state, to, post.authorId) || blocked(state, from, post.authorId)) return null;
+    const comments = state.comments || [];
+    const reply = comments.find(item => item.id === eventId && item.expressionId === objectId && item.authorId === from && !item.deletedAt);
+    if (!reply || !comments.some(item => item.id === reply.replyTo && item.expressionId === objectId &&
+      item.authorId === to && !item.deletedAt)) return null;
+    return {text: '回复了你的评论', href: '#conversation/' + encodeURIComponent(objectId) + '/' + encodeURIComponent(eventId)};
+  }
   if (type === 'response' || type === 'comment') {
     const post = (state.expressions || []).find(item => item.id === objectId && item.authorId === to);
     if (!post || post.visibility !== 'members' || post.status !== 'active') return null;
