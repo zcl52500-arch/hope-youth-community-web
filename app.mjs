@@ -28,7 +28,8 @@ const link = (label, href, kind = '') => node('a', {href, class: kind}, label);
 const buttons = (...children) => node('div', {class: 'buttons'}, children);
 const grid = items => node('div', {class: 'grid'}, items);
 const card = (...children) => node('article', {class: 'card'}, children);
-const pill = value => node('span', {class: 'pill'}, value);
+const pill = (value, tone = 'blue') => node('span', {class: 'pill', 'data-tone': tone}, value);
+const kindTone = kind => kind === '想法' || kind === '具体活动' ? 'yellow' : kind === '兴趣实践' || kind === '持续项目' ? 'green' : 'blue';
 const actionUrl = id => '#action/' + encodeURIComponent(id);
 const create = () => link('发起一件事', '#create', 'primary');
 
@@ -80,15 +81,14 @@ function route() {
   return {name: 'home', nav: 'home'};
 }
 function actionCard(item) {
-  return card(pill(item.kind), pill(item.mode), node('h3', {}, link(item.title, actionUrl(item.id))),
+  return card(pill(item.kind, kindTone(item.kind)), pill(item.mode, 'green'), node('h3', {}, link(item.title, actionUrl(item.id))),
     text(item.summary), text('发起者 · ' + item.owner, 'meta'));
 }
 async function discovery(home) {
   const result = await repository.listActions({view: home ? 'discover' : listView, kind: home ? filter || undefined : undefined, cursor});
   const items = expanded.concat(result.items);
   const heading = home ? node('section', {class: 'hero'}, node('div', {}, node('h1', {}, '今天，想做点什么？'),
-    text('从一个兴趣开始，遇见伙伴，一起把想法变成行动。'), create()),
-    node('div', {class: 'hero-art', 'aria-hidden': 'true'}, node('span'))) : title('一起行动', create());
+    text('从一个兴趣开始，遇见伙伴，一起把想法变成行动。'), create())) : title('一起行动', create());
   const choices = home ? [['', '全部'], ...KINDS.map(kind => [kind, kind])] :
     [['discover', '全部'], ['mine', '我发起的'], ['participating', '我参与的'], ['saved', '收藏']];
   const selection = home ? filter : listView;
@@ -151,7 +151,7 @@ async function detail(id) {
     });
     control.disabled = false;
   }, {'data-cursor': updateBlock.cursor}) : null;
-  return node('div', {}, title(item.title, link('返回行动列表', '#actions')), card(pill(item.kind), pill(item.mode),
+  return node('div', {}, title(item.title, link('返回行动列表', '#actions')), card(pill(item.kind, kindTone(item.kind)), pill(item.mode, 'green'),
     text(item.summary), text('发起者 · ' + item.owner, 'meta'), status ? text(status) : null,
     buttons(participation,
       button(item.interested ? '取消兴趣' : '表达兴趣', () => mutate(() => repository.setReaction(id, 'interested', !item.interested))),
