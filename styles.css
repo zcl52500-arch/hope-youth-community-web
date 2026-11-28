@@ -97,3 +97,8 @@ dialog::backdrop{background:#10284088}
 .expression-body{margin:.65rem 0}
 .expression-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}
 @media(max-width:450px){.expression-options{grid-template-columns:1fr;gap:0}}
+.selected-link{background:var(--light-blue);border-color:var(--blue-ink)}
+.report-box{margin-top:.7rem;color:var(--muted)}
+.report-box summary{cursor:pointer}
+.report-box .form{margin-top:.6rem}
+.expression-card + h2{margin-top:1.35rem}

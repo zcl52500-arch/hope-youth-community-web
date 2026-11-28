@@ -77,6 +77,11 @@ function form(submitLabel, handler, ...children) {
 }
 function route() {
   const value = location.hash.slice(1);
+  if (value.startsWith('conversation/')) return {name: 'conversation', id: decodeURIComponent(value.slice(13)), nav: 'home'};
+  if (value.startsWith('member/')) return {name: 'member', id: decodeURIComponent(value.slice(7)), nav: 'partners'};
+  if (value.startsWith('partners/')) return {name: 'partners', view: value.slice(9), nav: 'partners'};
+  if (value === 'responses') return {name: 'responses', nav: 'profile'};
+  if (value === 'my-expressions') return {name: 'home', nav: 'home', mine: true};
   if (value === 'share' || value.startsWith('share/')) return {name: 'share', id: value.slice(6), nav: 'home'};
   if (value.startsWith('action/')) return {name: 'action', id: decodeURIComponent(value.slice(7)), nav: 'actions'};
   if (['home', 'partners', 'actions', 'profile', 'create'].includes(value)) {
@@ -96,6 +101,7 @@ function feedFilter(choices, selected, change, label) {
 function expressionCard(item, actor) {
   const time = new Intl.DateTimeFormat('zh-CN', {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(item.createdAt));
   const status = item.status === 'withdrawn' ? '已撤回' : item.visibility === 'private' ? '仅自己可见' : '';
+  const publiclyVisible = item.status === 'active' && item.visibility === 'members';
   const controls = item.mine && item.status === 'active' ? buttons(
     link('编辑动态', '#share/' + encodeURIComponent(item.id), 'link'),
     button('撤回动态', () => perform(async () => {
@@ -104,33 +110,37 @@ function expressionCard(item, actor) {
     }, '动态已撤回。'))
   ) : null;
   return node('article', {class: 'card expression-card'},
-    node('div', {class: 'expression-meta'}, node('strong', {}, item.author), node('time', {datetime: item.createdAt}, time),
+    node('div', {class: 'expression-meta'}, publiclyVisible ? link(item.author, memberUrl(item.authorId)) : node('strong', {}, item.author), node('time', {datetime: item.createdAt}, time),
       item.topic ? pill(item.topic, 'green') : null, status ? pill(status, 'yellow') : null),
-    text(item.body, 'expression-body'), controls);
+    text(item.body, 'expression-body'), buttons(
+      publiclyVisible ? link('回应与评论', conversationUrl(item.id), 'link') : null,
+      publiclyVisible && !item.mine ? link('认识一下', memberUrl(item.authorId), 'link') : null, controls));
 }
 
-function home() {
-  const mine = homeView === 'mine';
+function home(own = false) {
+  const view = own ? 'mine' : homeView;
+  const mine = view === 'mine';
   const actor = repository.identity().id;
-  const entries = homeView === 'actions' ? [] : repository.listExpressions({mine})
+  const entries = view === 'actions' ? [] : repository.listExpressions({mine})
     .map(item => ({time: item.createdAt, render: () => expressionCard(item, actor)}));
-  if (homeView === 'all' || homeView === 'actions') {
+  if (view === 'all' || view === 'actions') {
     let after;
     do {
-      const result = repository.listActions({kind: homeView === 'actions' ? filter || undefined : undefined, cursor: after});
+      const result = repository.listActions({kind: view === 'actions' ? filter || undefined : undefined, cursor: after});
       entries.push(...result.items.map(item => ({time: item.created_at, render: () => actionCard(item)})));
       after = result.cursor;
     } while (after);
   }
   entries.sort((a, b) => b.time.localeCompare(a.time));
   const select = feedFilter([['all', '全部'], ['expressions', '动态'], ['actions', '行动'], ['mine', '我的动态']],
-    homeView, value => {
+    view, value => {
       homeView = value;
       filter = '';
       homeLimit = 20;
-      render();
+      if (own) location.hash = '#home';
+      else render();
     }, '内容筛选');
-  const kinds = homeView === 'actions' ? feedFilter([['', '全部类型'], ...KINDS.map(kind => [kind, kind])],
+  const kinds = view === 'actions' ? feedFilter([['', '全部类型'], ...KINDS.map(kind => [kind, kind])],
     filter, value => {
       filter = value;
       homeLimit = 20;
@@ -250,24 +260,123 @@ async function detail(id) {
         updates.length ? grid(updates) : text('还没有进展。', 'muted'), moreUpdates
       ) : text('进展仅发起者和当前参与者可见。')));
 }
-async function partners() {
-  const result = await repository.listInterests();
-  const list = grid(result.items.map(item => card(text(item.content))));
-  const more = result.next_cursor ? button('加载更多', async event => {
-    const control = event.currentTarget;
-    control.disabled = true;
-    await perform(async () => {
-      const page = await repository.listInterests(control.dataset.cursor);
-      list.append(...page.items.map(item => card(text(item.content))));
-      if (page.next_cursor) control.dataset.cursor = page.next_cursor;
-      else control.remove();
-    });
-    control.disabled = false;
-  }, {'data-cursor': result.next_cursor}) : null;
-  return node('section', {}, title('认识伙伴', link('发布兴趣或需求', '#profile', 'primary')),
-    text('查看其他体验身份主动发布的兴趣和成长需求。', 'muted'),
-    result.items.length ? list : card(text('暂无其他体验身份发布的内容。')), more);
+const memberUrl = id => '#member/' + encodeURIComponent(id);
+const conversationUrl = id => '#conversation/' + encodeURIComponent(id);
+
+function changeAndRender(work, notice) {
+  return perform(async () => {
+    work();
+    await render();
+  }, notice);
 }
+
+function reportBox(type, targetId, actor) {
+  return node('details', {class: 'report-box'}, node('summary', {}, '举报'),
+    text('仅保存本机演示记录，暂无受理或自动处置。', 'muted'),
+    form('保存举报记录', async ({reason}) => {
+      repository.report({type, targetId, reason}, actor);
+      await render();
+      flash('已保存本机举报记录。');
+    }, control('举报原因', area('reason', '', 160, true))));
+}
+
+function conversation(id) {
+  const actor = repository.identity().id;
+  const {expression, reactions, comments} = repository.getConversation(id);
+  const replyButtons = reactions.map(({kind, selected}) => button(kind, () => changeAndRender(
+    () => repository.setResponse(id, kind, !selected, actor), selected ? '回应已撤销。' : '回应已保存。'
+  ), {'aria-pressed': String(selected)}));
+  const responds = expression.mine ? reactions.filter(row => row.members.length).map(row =>
+    node('section', {class: 'card'}, node('h3', {}, row.kind), row.members.map(({id, name}) =>
+      node('p', {}, link(name, memberUrl(id)), id !== actor ? link('认识一下', memberUrl(id), 'link') : null)))) : [];
+  return node('section', {}, title('回应与评论', link('返回正在发生', '#home')),
+    expressionCard(expression, actor),
+    node('h2', {}, '轻量回应'), buttons(replyButtons), responds,
+    node('h2', {}, '评论'),
+    form('发表评论', async ({body}) => {
+      repository.addComment(id, body, actor);
+      await render();
+      flash('评论已发布。');
+    }, control('写一条评论', area('body', '', 280, true))),
+    comments.length ? node('div', {class: 'feed'}, comments.map(row => card(
+      node('div', {class: 'expression-meta'}, link(row.author, memberUrl(row.authorId)),
+        row.authorId !== actor ? link('认识一下', memberUrl(row.authorId), 'link') : null),
+      text(row.body), row.canDelete ? button('删除评论', () => changeAndRender(
+        () => repository.deleteComment(row.id, actor), '评论已删除。')) : null,
+      row.authorId !== actor ? reportBox('comment', row.id, actor) : null))) : text('还没有评论。', 'muted'),
+    !expression.mine ? reportBox('expression', id, actor) : null);
+}
+
+function memberPage(id) {
+  const actor = repository.identity().id;
+  const person = repository.getPublicMember(id);
+  const {received, sent, relations} = repository.listConnections();
+  const linked = relations.some(row => row.otherId === id);
+  const pending = received.concat(sent).some(row => row.otherId === id && row.status === 'pending');
+  return node('section', {}, title(person.name, link('返回认识伙伴', '#partners')),
+    card(node('h2', {}, '主动公开的成员资料'), text(person.content || '这位演示成员尚未发布公开资料。')),
+    person.mine ? link('管理公开资料', '#profile', 'link') :
+      linked || pending ? link(linked ? '查看我的连接' : '查看连接请求', linked ? '#partners/connections' : '#partners/received', 'link') :
+      form('发送连接请求', async ({reason}) => {
+        repository.requestConnection(id, reason, actor);
+        location.hash = '#partners/sent';
+        flash('请求已发出，等待对方选择。');
+      }, node('h2', {}, '认识一下'), text('对方可选择同意、拒绝或暂不处理。连接不会开放私人档案。', 'muted'),
+      control('自我介绍或理由（可选）', area('reason', '', 160))),
+    !person.mine ? buttons(button('屏蔽成员', () => perform(() => {
+      repository.blockMember(id, actor);
+      location.hash = '#partners/blocks';
+    }, '已屏蔽。公开互动与连接申请将不再互相显示。'))) : null,
+    !person.mine ? reportBox('member', id, actor) : null);
+}
+
+const requestStatus = {pending: '待处理', accepted: '已接受', rejected: '已拒绝', withdrawn: '已撤回'};
+const partnerViews = [['', '发现伙伴'], ['connections', '我的连接'], ['received', '收到的请求'],
+  ['sent', '发出的请求'], ['blocks', '已屏蔽']];
+function connectionsSection(view) {
+  const actor = repository.identity().id;
+  const {received, sent, relations} = repository.listConnections();
+  const resolve = (id, decision, notice) => changeAndRender(() => repository.resolveConnectionRequest(id, decision, actor), notice);
+  const rows = view === 'connections' ? relations.map(row => card(node('h3', {}, link(row.name, memberUrl(row.otherId))),
+    button('解除连接', () => changeAndRender(() => repository.endConnection(row.id, actor), '连接已解除。')))) :
+    view === 'blocks' ? repository.listBlocks().map(row => card(node('h3', {}, row.name),
+      button('解除屏蔽', () => changeAndRender(() => repository.unblockMember(row.id, actor), '已解除屏蔽。')))) :
+    (view === 'received' ? received : sent).map(row => card(node('h3', {}, link(row.name, memberUrl(row.otherId))),
+      pill(requestStatus[row.status]), row.reason ? text(row.reason) : null,
+      row.status === 'pending' ? view === 'received' ? buttons(
+        button('接受', () => resolve(row.id, 'accepted', '已建立连接。'), {class: 'primary'}),
+        button('拒绝', () => resolve(row.id, 'rejected', '请求已拒绝。')),
+        text('也可以暂不处理。', 'muted')) :
+        button('撤回请求', () => resolve(row.id, 'withdrawn', '请求已撤回。')) : null));
+  return rows.length ? grid(rows) : card(text('目前没有记录。'));
+}
+
+function partners(view = '') {
+  const tabs = node('div', {class: 'buttons filters', 'aria-label': '伙伴页面'},
+    partnerViews.map(([key, name]) => node('a', {href: key ? '#partners/' + key : '#partners',
+      class: view === key ? 'secondary selected-link' : 'secondary', ...(view === key ? {'aria-current': 'page'} : {})}, name)));
+  if (view) return node('section', {}, title('认识伙伴'), tabs, connectionsSection(view));
+  const search = node('input', {type: 'search', placeholder: '搜索演示伙伴', maxlength: 80});
+  const results = node('div');
+  function refresh() {
+    const rows = repository.discoverMembers(search.value);
+    results.replaceChildren(rows.length ? grid(rows.map(row => card(node('h3', {}, link(row.name, memberUrl(row.id))),
+      text(row.content || '尚未发布公开资料。'), link('认识一下', memberUrl(row.id), 'link')))) : card(text('没有匹配的伙伴。')));
+  }
+  search.addEventListener('input', refresh);
+  refresh();
+  return node('section', {}, title('认识伙伴', link('发布公开资料', '#profile', 'primary')), tabs,
+    text('发现演示成员主动公开的兴趣、需求、技能与经验。', 'muted'),
+    node('div', {class: 'filters'}, control('按关键词查找', search)), results);
+}
+
+function myResponses() {
+  const rows = repository.listMyResponses();
+  return node('section', {}, title('我的回应', link('返回我的空间', '#profile')),
+    rows.length ? grid(rows.map(row => card(pill(row.kind), text(row.body), link('查看动态', conversationUrl(row.expressionId))))) :
+      card(text('还没有可查看的回应。')));
+}
+
 function updateFeedback(output, value, error = false) {
   output.textContent = value;
   output.classList.toggle('error', error);
@@ -317,7 +426,7 @@ function publicationEditor(publication, actor) {
   editor.append(withdraw);
   showPublication(publication.content);
   return node('section', {}, node('h2', {}, '发布给共同体成员'),
-    text('可以介绍兴趣、成长需求或希望寻找的伙伴。只有此处主动发布的文字对其他演示身份可见。请勿填写真实个人信息。', 'muted'),
+    text('可以介绍兴趣、成长需求、技能、经验或希望寻找的伙伴。只有此处主动发布的文字对其他演示身份可见。请勿填写真实个人信息。', 'muted'),
     editor, current);
 }
 
@@ -339,6 +448,8 @@ async function profile() {
     }
   }, control('昵称', name), control('个人介绍', bio), control('私人兴趣记录', interests));
   return node('div', {}, title('我的空间'),
+    buttons(link('我的动态', '#my-expressions', 'secondary'), link('我的回应', '#responses', 'secondary'),
+      link('我的连接', '#partners/connections', 'secondary'), link('待处理的连接请求', '#partners/received', 'secondary')),
     node('h2', {}, '个人成长档案'), text('此处只保存私人档案。其他演示身份无法在网页体验中看到这些字段。', 'muted'),
     archive.editor,
     publicationEditor(publication, actor),
@@ -359,10 +470,11 @@ async function render(focus = false) {
       if (item.dataset.route === current.nav) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
     });
-    const view = current.name === 'home' ? home() : current.name === 'actions' ? await discovery() :
+    const view = current.name === 'home' ? home(current.mine) : current.name === 'actions' ? await discovery() :
       current.name === 'share' ? expressionEditor(current.id) :
       current.name === 'action' ? await detail(current.id) : current.name === 'create' ? createPage() :
-        current.name === 'partners' ? await partners() : await profile();
+        current.name === 'partners' ? partners(current.view) : current.name === 'conversation' ? conversation(current.id) :
+        current.name === 'member' ? memberPage(current.id) : current.name === 'responses' ? myResponses() : await profile();
     if (attempt !== renderId) return;
     content.replaceChildren(view);
     if (focus) content.focus();

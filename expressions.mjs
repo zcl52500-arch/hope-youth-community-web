@@ -21,7 +21,7 @@ function owned(state, id) {
   return row;
 }
 
-export function createExpressionService({read, write, label}) {
+export function createExpressionService({read, write, label, blocked}) {
   function view(row, actor) {
     return {...row, author: label(row.authorId), mine: row.authorId === actor};
   }
@@ -30,7 +30,7 @@ export function createExpressionService({read, write, label}) {
     listExpressions({mine = false} = {}) {
       const state = read();
       return (state.expressions || [])
-        .filter(row => mine ? row.authorId === state.actor : row.visibility === 'members' && row.status === 'active')
+        .filter(row => mine ? row.authorId === state.actor : row.visibility === 'members' && row.status === 'active' && !blocked(state, state.actor, row.authorId))
         .map(row => view(row, state.actor));
     },
     getOwnExpression(id) {

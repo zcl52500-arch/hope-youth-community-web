@@ -1,3 +1,4 @@
+import {createSocialService, blocked} from './social.mjs';
 import {createExpressionService} from './expressions.mjs';
 
 // Same-browser synthetic collaboration. Local storage is not an access-control boundary.
@@ -113,7 +114,8 @@ export function createDemoRepository(storage = globalThis.localStorage) {
   };
 
   return {
-    ...createExpressionService({read, write, label}),
+    ...createExpressionService({read, write, label, blocked}),
+    ...createSocialService({read, write, label, identities: DEMO_IDENTITIES}),
     identity() {
       const id = read().actor;
       return {id, label: label(id)};
@@ -244,7 +246,7 @@ export function createDemoRepository(storage = globalThis.localStorage) {
     },
     listInterests(cursor) {
       const state = read();
-      const items = Object.entries(state.interests).filter(([actor]) => actor !== state.actor)
+      const items = Object.entries(state.interests).filter(([actor]) => actor !== state.actor && !blocked(state, state.actor, actor))
         .map(([, {id, content}]) => ({id, content}));
       return nextCursor(timePage(items, cursor));
     },
