@@ -1,3 +1,5 @@
+import {MAX_IMAGES} from './attachments.mjs';
+
 export const TOPICS = Object.freeze(['随便聊聊', '找个搭子', '分享日常', '寻求帮助', '兴趣交流', '一个想法']);
 export const MAX_EXPRESSION_LENGTH = 280;
 
@@ -5,14 +7,18 @@ function failure(status, message) {
   return Object.assign(new Error(message), {status});
 }
 
-function fields({body, topic = '', visibility}) {
-  if (typeof body !== 'string' || !body.trim() || body.length > MAX_EXPRESSION_LENGTH) {
-    throw failure(400, '请填写 1–280 个字符的正文。');
+function fields({body = '', topic = '', visibility, imageIds = []}) {
+  if (!Array.isArray(imageIds) || imageIds.length > MAX_IMAGES ||
+      new Set(imageIds).size !== imageIds.length || imageIds.some(id => typeof id !== 'string' || !/^[\da-f-]{36}$/i.test(id))) {
+    throw failure(400, '请选择至多 9 张不同的图片。');
+  }
+  if (typeof body !== 'string' || body.length > MAX_EXPRESSION_LENGTH || (!body.trim() && !imageIds.length)) {
+    throw failure(400, '请写点什么或添加图片。正文最多 280 个字符。');
   }
   if ((topic !== '' && !TOPICS.includes(topic)) || !['private', 'members'].includes(visibility)) {
     throw failure(400, '请检查话题和可见范围。');
   }
-  return {body: body.trim(), topic: topic || null, visibility};
+  return {body: body.trim(), imageIds, topic: topic || null, visibility};
 }
 
 function owned(state, id) {
@@ -23,7 +29,7 @@ function owned(state, id) {
 
 export function createExpressionService({read, write, label, blocked}) {
   function view(row, actor) {
-    return {...row, author: label(row.authorId), mine: row.authorId === actor};
+    return {...row, imageIds: row.status === 'active' ? row.imageIds || [] : [], author: label(row.authorId), mine: row.authorId === actor};
   }
 
   return {
@@ -32,6 +38,12 @@ export function createExpressionService({read, write, label, blocked}) {
       return (state.expressions || [])
         .filter(row => mine ? row.authorId === state.actor : row.visibility === 'members' && row.status === 'active' && !blocked(state, state.actor, row.authorId))
         .map(row => view(row, state.actor));
+    },
+    expressionImageIds(id) {
+      const state = read();
+      const row = (state.expressions || []).find(item => item.id === id && item.status === 'active' &&
+        (item.authorId === state.actor || (item.visibility === 'members' && !blocked(state, state.actor, item.authorId))));
+      return row?.imageIds || [];
     },
     getOwnExpression(id) {
       const state = read();
@@ -49,10 +61,10 @@ export function createExpressionService({read, write, label, blocked}) {
       }, expectedActor);
     },
     editExpression(id, input, expectedActor) {
-      const values = fields(input);
       return write((state, actor) => {
         const row = owned(state, id);
         if (row.status === 'withdrawn') throw failure(409, '已撤回的动态无法编辑。');
+        const values = fields({...input, imageIds: input.imageIds ?? row.imageIds});
         Object.assign(row, values, {updatedAt: new Date().toISOString()});
         return view(row, actor);
       }, expectedActor);
@@ -61,9 +73,13 @@ export function createExpressionService({read, write, label, blocked}) {
       return write(state => {
         const row = owned(state, id);
         if (row.status === 'active') {
+          const removed = row.imageIds || [];
+          row.imageIds = [];
           row.status = 'withdrawn';
           row.updatedAt = new Date().toISOString();
+          return removed;
         }
+        return [];
       }, expectedActor);
     }
   };

@@ -66,7 +66,7 @@ export function createSocialService({read, write, label, identities}) {
       return {
         expression: {...expression, author: label(expression.authorId), mine},
         reactions: REACTIONS.map(kind => ({
-          kind, selected: reactions.some(row => row.kind === kind && row.authorId === state.actor),
+          kind, count: reactions.filter(row => row.kind === kind).length, selected: reactions.some(row => row.kind === kind && row.authorId === state.actor),
           members: mine ? reactions.filter(row => row.kind === kind).map(row => ({id: row.authorId, name: label(row.authorId)})) : []
         })),
         comments: comments.map(({replyTo, ...row}) => {

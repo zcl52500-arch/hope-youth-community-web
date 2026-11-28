@@ -1,8 +1,69 @@
+import {createAttachmentStore, IMAGE_ACCEPT, MAX_IMAGES, prepareImage} from './attachments.mjs';
 import {createDemoRepository, DEMO_IDENTITIES, KINDS, JOIN_MODES, STORAGE_KEY} from './data.mjs';
 import {TOPICS, MAX_EXPRESSION_LENGTH} from './expressions.mjs';
 import './pwa.mjs';
 
 const repository = createDemoRepository();
+const attachments = createAttachmentStore();
+const imageUrls = new Set();
+let photoViewer;
+
+function imageUrl(blob) {
+  const url = URL.createObjectURL(blob);
+  imageUrls.add(url);
+  return url;
+}
+
+function releaseImage(url) {
+  URL.revokeObjectURL(url);
+  imageUrls.delete(url);
+}
+
+function clearImages() {
+  photoViewer?.close();
+  for (const url of imageUrls) releaseImage(url);
+}
+
+function openPhoto(url, number) {
+  photoViewer?.close();
+  const close = button('关闭大图', () => dialog.close());
+  const dialog = node('dialog', {class: 'photo-viewer', 'aria-label': '查看大图'}, close,
+    node('img', {src: url, alt: '动态图片 ' + number}));
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (photoViewer === dialog) photoViewer = undefined;
+  });
+  document.body.append(dialog);
+  photoViewer = dialog;
+  dialog.showModal();
+}
+
+function expressionImages(item) {
+  if (!item.imageIds?.length) return null;
+  const grid = node('div', {class: 'photo-grid', 'data-count': item.imageIds.length},
+    item.imageIds.map((id, index) => {
+      const tile = node('div', {class: 'photo-tile'}, text('正在读取图片', 'muted'));
+      const number = index + 1;
+      queueMicrotask(async () => {
+        try {
+          const row = await attachments.get(id);
+          if (!tile.isConnected || !repository.expressionImageIds(item.id).includes(id)) return;
+          if (!row) throw Error('图片已不可用。');
+          const url = imageUrl(row.blob);
+          const image = node('img', {src: url, alt: '', width: row.width, height: row.height, loading: 'lazy'});
+          const view = button('查看图片 ' + number, () => {
+            if (repository.expressionImageIds(item.id).includes(id)) openPhoto(url, number);
+          }, {'aria-label': '查看图片 ' + number});
+          view.replaceChildren(image);
+          tile.replaceChildren(view);
+        } catch {
+          if (tile.isConnected) tile.replaceChildren(text('图片暂时无法读取。', 'muted'));
+        }
+      });
+      return tile;
+    }));
+  return grid;
+}
 const content = document.querySelector('#content');
 const identity = document.querySelector('#identity');
 const message = document.querySelector('#message');
@@ -116,11 +177,17 @@ function avatar(name) {
   return node('span', {class: 'member-avatar', 'aria-hidden': 'true'}, name.slice(-1));
 }
 
-function byline(name, id, createdAt, clickable = true) {
+function byline(name, id, createdAt, clickable = true, isAuthor = false) {
   const time = createdAt && new Intl.DateTimeFormat('zh-CN', {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(createdAt));
-  return node('div', {class: 'byline'}, avatar(name), node('div', {},
+  const elapsed = time ? Math.max(0, Date.now() - Date.parse(createdAt)) : 0;
+  const relative = elapsed < 60000 ? '刚刚' : elapsed < 3600000 ? Math.floor(elapsed / 60000) + ' 分钟前'
+    : elapsed < 86400000 ? Math.floor(elapsed / 3600000) + ' 小时前'
+    : elapsed < 604800000 ? Math.floor(elapsed / 86400000) + ' 天前' : time;
+  return node('div', {class: 'byline'}, clickable ? node('a', {href: memberUrl(id), class: 'avatar-link', 'aria-label': '查看' + name + '的成员主页'}, avatar(name)) : avatar(name), node('div', {},
     clickable ? link(name, memberUrl(id)) : node('strong', {}, name),
-    time ? node('time', {datetime: createdAt}, time) : null));
+    isAuthor ? node('span', {class: 'author-mark'}, '作者') : null,
+    time ? node('time', {datetime: createdAt, title: time},
+      node('details', {class: 'post-time'}, node('summary', {}, relative), node('span', {}, time))) : null));
 }
 
 function more(label, ...items) {
@@ -136,12 +203,16 @@ function expressionCard(item, actor, interaction) {
   return node('article', {class: 'card expression-card'},
     node('header', {class: 'post-header'}, byline(item.author, item.authorId, item.createdAt, publiclyVisible),
       more('动态更多操作', editing ? link('编辑动态', '#share/' + encodeURIComponent(item.id)) : null,
-        editing ? button('撤回动态', () => changeAndRender(() => repository.withdrawExpression(item.id, actor), '动态已撤回。')) : null,
+        editing ? button('撤回动态', () => perform(async () => {
+          const removed = repository.withdrawExpression(item.id, actor);
+          await render();
+          await attachments.remove(removed);
+          flash('动态已撤回。');
+        })) : null,
         interaction && !item.mine ? reportBox('expression', item.id, actor) : null)),
-    text(item.body, 'expression-body'),
+    item.body ? text(item.body, 'expression-body') : null, expressionImages(item),
     item.topic ? pill(item.topic, 'green') : null, status ? pill(status, 'yellow') : null,
-    interaction || (publiclyVisible ? buttons(link('看动态', conversationUrl(item.id), 'link'),
-      !item.mine ? link('认识一下', memberUrl(item.authorId), 'link') : null) : null));
+    interaction || (publiclyVisible ? buttons(link('看动态', conversationUrl(item.id), 'link')) : null));
 }
 
 function home(own = false) {
@@ -205,6 +276,89 @@ async function discovery() {
     result.cursor ? button('加载更多行动', () => {expanded = items; cursor = result.cursor; render();}) : null);
 }
 
+function imagePicker(item) {
+  const existingIds = item?.imageIds || [];
+  const rows = existingIds.map(id => ({id}));
+  const gallery = node('ol', {class: 'image-picker-list'});
+  const status = node('p', {class: 'muted', role: 'status'});
+  const choose = node('input', {type: 'file', accept: IMAGE_ACCEPT, multiple: ''});
+  let loading = false;
+  function update() {
+    gallery.replaceChildren(...rows.map((row, index) => {
+      const preview = row.url ? node('img', {src: row.url, alt: '预览图片 ' + (index + 1)}) : text('正在读取图片', 'muted');
+      if (!row.url && !row.blob) {
+        attachments.get(row.id).then(saved => {
+          if (!preview.isConnected || !repository.expressionImageIds(item.id).includes(row.id)) return;
+          if (!saved) { preview.textContent = '图片已不可用。'; return; }
+          row.url = imageUrl(saved.blob);
+          preview.replaceWith(node('img', {src: row.url, alt: '预览图片 ' + (index + 1)}));
+        }).catch(() => { preview.textContent = '图片暂时无法读取。'; });
+      }
+      const move = direction => {
+        const other = index + direction;
+        if (other < 0 || other >= rows.length) return;
+        [rows[index], rows[other]] = [rows[other], rows[index]];
+        update();
+        gallery.children[other].querySelector('button').focus();
+      };
+      return node('li', {}, preview, buttons(
+        button('前移', () => move(-1), {'aria-label': '前移图片 ' + (index + 1)}),
+        button('后移', () => move(1), {'aria-label': '后移图片 ' + (index + 1)}),
+        button('移除', () => {
+          if (row.url) releaseImage(row.url);
+          rows.splice(index, 1);
+          update();
+          choose.focus();
+        }, {'aria-label': '移除图片 ' + (index + 1)})));
+    }));
+  }
+  choose.addEventListener('change', async () => {
+    const files = [...choose.files];
+    choose.value = '';
+    if (!files.length || loading) return;
+    if (rows.length + files.length > MAX_IMAGES) {
+      status.textContent = '一条动态最多可放 9 张图片。';
+      return;
+    }
+    loading = choose.disabled = true;
+    status.textContent = '正在处理图片…';
+    try {
+      const prepared = [];
+      for (const file of files) prepared.push(await prepareImage(file));
+      if (!choose.isConnected) return;
+      rows.push(...prepared.map(row => ({...row, url: imageUrl(row.blob)})));
+      status.textContent = '已添加 ' + prepared.length + ' 张图片。';
+      update();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      loading = choose.disabled = false;
+    }
+  });
+  queueMicrotask(update);
+  return {element: node('div', {class: 'image-picker'},
+    control('添加图片（可选）', choose),
+    text('最多 9 张，每张原图不超过 12 MB。支持 JPEG、PNG、WebP。请只选择有权分享的图片。', 'muted'),
+    status, gallery),
+  async save(commit) {
+    if (loading) throw Error('图片正在处理，请稍后再保存。');
+    const fresh = rows.filter(row => row.blob).map(({url, ...row}) => row);
+    const ids = rows.map(row => row.id);
+    await attachments.add(fresh);
+    let saved;
+    try {
+      saved = commit(ids);
+    } catch (error) {
+      await attachments.remove(fresh.map(row => row.id)).catch(() => {});
+      throw error;
+    }
+    await attachments.remove(existingIds.filter(id => !ids.includes(id))).catch(() => {
+      status.textContent = '动态已保存，但旧图片暂未从本机存储清理。';
+    });
+    return saved;
+  }};
+}
+
 function expressionEditor(id) {
   const item = id ? repository.getOwnExpression(decodeURIComponent(id)) : null;
   if (item?.status === 'withdrawn') throw Error('这条动态已撤回。');
@@ -216,15 +370,18 @@ function expressionEditor(id) {
     node('option', {value: 'private'}, '仅自己可见'),
     node('option', {value: 'members'}, '共同体成员可见'));
   visibility.value = item?.visibility || 'private';
-  const editor = form('保存私人记录', fields => {
-    const saved = item ? repository.editExpression(item.id, fields, actor) : repository.createExpression(fields, actor);
+  const picker = imagePicker(item);
+  const editor = form('保存私人记录', async fields => {
+    const saved = await picker.save(imageIds => item
+      ? repository.editExpression(item.id, {...fields, imageIds}, actor)
+      : repository.createExpression({...fields, imageIds}, actor));
     location.hash = '#home';
     homeView = saved.visibility === 'private' ? 'mine' : 'all';
     homeLimit = 20;
     flash(saved.visibility === 'private' ? '已保存，仅当前体验身份可见。' : '动态已发布，其他体验身份可见。');
-  }, control('写点什么', area('body', item?.body || '', MAX_EXPRESSION_LENGTH, true)),
+  }, control('写点什么', area('body', item?.body || '', MAX_EXPRESSION_LENGTH)), picker.element,
     node('div', {class: 'expression-options'}, control('话题（可选）', topic), control('可见范围', visibility)),
-    text('可以只写一句。请使用虚构信息。', 'muted'));
+    text('可以只写一句，也可以只放图片。', 'muted'));
   const submit = editor.querySelector('button[type=submit]');
   function updateLabel() {
     submit.textContent = item ? '保存修改' : visibility.value === 'private' ? '保存私人记录' : '发布动态';
@@ -383,7 +540,7 @@ function reportBox(type, targetId, actor) {
 function conversation(id, focus) {
   const actor = repository.identity().id;
   const {expression, reactions, comments} = repository.getConversation(id);
-  const replyButtons = reactions.map(({kind, selected}) => button(kind, () => changeAndRender(
+  const replyButtons = reactions.map(({kind, selected, count}) => button((selected ? '✓ ' : '') + kind + ' · ' + count, () => changeAndRender(
     () => repository.setResponse(id, kind, !selected, actor), selected ? '回应已撤销。' : '回应已保存。'
   ), {'aria-pressed': String(selected)}));
   const responses = reactions.filter(row => row.members.length).map(row =>
@@ -413,8 +570,8 @@ function conversation(id, focus) {
   }, context, field);
   composer.className = 'comment-composer';
   const commentList = [...comments].reverse().map(row =>
-    node('li', {class: 'comment-row', id: 'comment-' + row.id, tabindex: '-1'},
-      node('div', {class: 'post-header'}, byline(row.author, row.authorId, row.createdAt),
+    node('li', {class: row.reply ? 'comment-row has-reply' : 'comment-row', id: 'comment-' + row.id, tabindex: '-1'},
+      node('div', {class: 'post-header'}, byline(row.author, row.authorId, row.createdAt, true, row.authorId === expression.authorId),
         more('评论更多操作',
           row.canDelete ? button('删除评论', () => changeAndRender(() => repository.deleteComment(row.id, actor), '评论已删除。')) : null,
           row.authorId !== actor ? reportBox('comment', row.id, actor) : null)),
@@ -427,7 +584,7 @@ function conversation(id, focus) {
         context.hidden = false;
         field.focus();
       }, {class: 'link', 'aria-label': '回复 ' + row.author}),
-      row.authorId !== actor ? link('认识一下', memberUrl(row.authorId), 'link') : null)));
+      )));
   return node('section', {class: 'conversation'}, title('动态详情', link('返回正在发生', '#home', 'link')),
     expressionCard(expression, actor, interaction),
     node('section', {class: 'card comment-thread'},
@@ -671,16 +828,19 @@ async function render(focus = false, commentId) {
         current.name === 'member' ? memberPage(current.id, current.view) : current.name === 'responses' ? myResponses() :
         current.name === 'messages' ? messages() : await profile();
     if (attempt !== renderId) return;
+    clearImages();
     content.replaceChildren(view);
     const targetId = commentId || (focus ? current.focus : null);
     const target = current.name === 'conversation' && targetId && document.getElementById('comment-' + targetId);
     if (target) {
       target.classList.add('focused-comment');
+      setTimeout(() => target.classList.remove('focused-comment'), 2800);
       target.focus({preventScroll: true});
       target.scrollIntoView({block: 'center'});
     } else if (focus) content.focus();
   } catch (error) {
     if (attempt !== renderId) return;
+    clearImages();
     content.replaceChildren(title('暂时无法打开页面'), card(text(error.message || '请刷新后重试。'), link('返回首页', '#home')));
   }
 }
@@ -704,6 +864,7 @@ document.querySelector('#complete-guide').addEventListener('click', () => {
 identity.replaceChildren(...DEMO_IDENTITIES.map(({id, label}) => node('option', {value: id}, label)));
 await perform(async () => { identity.value = (await repository.identity()).id; });
 identity.addEventListener('change', () => perform(async () => {
+  clearImages();
   content.replaceChildren();
   flash('');
   await repository.switchIdentity(identity.value);
@@ -719,6 +880,7 @@ identity.addEventListener('change', () => perform(async () => {
 }));
 window.addEventListener('storage', event => {
   if (event.key !== null && event.key !== STORAGE_KEY) return;
+  clearImages();
   content.replaceChildren();
   perform(async () => {
     identity.value = (await repository.identity()).id;
@@ -739,12 +901,14 @@ resetDialog.addEventListener('close', () => {
   if (resetDialog.returnValue !== 'reset') return;
   perform(async () => {
     await repository.reset();
+    const cleared = await attachments.clear().then(() => true, () => false);
     homeView = 'all';
     homeLimit = 20;
     resetList();
     identity.value = (await repository.identity()).id;
     location.hash = '#home';
     await render(true);
-  }, '已恢复初始演示数据。');
+    flash(cleared ? '已恢复初始演示数据。' : '已恢复初始演示数据，但本机图片暂未清理。', !cleared);
+  });
 });
 await render(true);
