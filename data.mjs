@@ -1,0 +1,258 @@
+// Same-browser synthetic collaboration. Local storage is not an access-control boundary.
+export const STORAGE_KEY = 'hope-youth-community-web:demo:v1';
+export const DEMO_IDENTITIES = Object.freeze([
+  Object.freeze({id: 'demo-a', label: '小林'}),
+  Object.freeze({id: 'demo-b', label: '阿禾'}),
+  Object.freeze({id: 'demo-c', label: '小岚'})
+]);
+export const KINDS = Object.freeze(['想法', '兴趣实践', '共同探索', '持续项目', '具体活动']);
+export const JOIN_MODES = Object.freeze(['公开加入', '申请加入']);
+const PAGE_SIZE = 20;
+
+function emptyProfile(label) {
+  return {name: label, bio: '', interests: '', visibility: '仅自己'};
+}
+function initialState() {
+  return {
+    actor: 'demo-a',
+    profiles: Object.fromEntries(DEMO_IDENTITIES.map(({id, label}) => [id, emptyProfile(label)])),
+    interests: {
+      'demo-b': {id: 'demo-interest-1', content: '想学习拍摄短片，寻找愿意互相交流作品的伙伴。'},
+      'demo-c': {id: 'demo-interest-2', content: '对校园公共空间感兴趣，可以一起观察并记录。'}
+    },
+    actions: [
+      {id: 'demo-action-1', title: '校园光影采集', summary: '周五傍晚带上手机走一圈，把喜欢的校园角落拍下来。', kind: '兴趣实践',
+        mode: '公开加入', creator: 'demo-b', created_at: '2026-11-12T10:30:00.000Z', members: {}, reactions: {}, updates: []},
+      {id: 'demo-action-2', title: '做一份友好的校园地图', summary: '从教室到食堂，看看哪些路口需要更清晰的指引。', kind: '共同探索',
+        mode: '申请加入', creator: 'demo-c', created_at: '2026-11-11T08:00:00.000Z', members: {}, reactions: {}, updates: []},
+      {id: 'demo-action-3', title: '交换一项拿手技能', summary: '带一件擅长的小事来，剪辑、编织、写作都可以。', kind: '想法',
+        mode: '公开加入', creator: 'demo-a', created_at: '2026-11-09T09:00:00.000Z', members: {}, reactions: {}, updates: []}
+    ],
+    shares: Object.fromEntries(DEMO_IDENTITIES.map(({id}) => [id, []]))
+  };
+}
+function failure(status, code, message) {
+  return Object.assign(new Error(message), {status, code});
+}
+function text(value, length, required = false) {
+  if (typeof value !== 'string' || value.length > length || (required && !value.trim())) {
+    throw failure(400, 'INVALID_INPUT', '请检查输入内容和长度');
+  }
+  return value.trim();
+}
+function label(id) {
+  return DEMO_IDENTITIES.find(identity => identity.id === id)?.label;
+}
+function actionById(state, id) {
+  const action = state.actions.find(row => row.id === id);
+  if (!action) throw failure(404, 'NOT_FOUND', '未找到这件事');
+  return action;
+}
+function allowed(action, actor) {
+  return action.creator === actor || action.members[actor]?.status === 'active';
+}
+function requireAccess(condition) {
+  if (!condition) throw failure(403, 'FORBIDDEN', '这个演示身份没有操作权限');
+}
+function conflict(message = '状态已变更，请刷新后重试') {
+  return failure(409, 'STATE_CONFLICT', message);
+}
+function actionView(action, actor) {
+  const {id, title, summary, kind, mode, created_at} = action;
+  const membership = action.members[actor];
+  const mine = action.creator === actor;
+  return {
+    id, title, summary, kind, mode, created_at, status: 'idea',
+    join_mode: mode === JOIN_MODES[0] ? 'open' : 'approval',
+    owner: label(action.creator), mine, canReview: mine, canPost: allowed(action, actor),
+    joined: membership?.status === 'active', requested: membership?.status === 'pending',
+    rejected: membership?.status === 'rejected', requestId: membership?.request_id,
+    saved: !!action.reactions[actor]?.saved, interested: !!action.reactions[actor]?.interested
+  };
+}
+function timePage(items, cursor) {
+  const offset = cursor == null ? 0 : Number(cursor);
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    throw failure(400, 'INVALID_CURSOR', '分页已失效，请刷新');
+  }
+  const next = offset + PAGE_SIZE;
+  return {items: items.slice(offset, next), cursor: next < items.length ? String(next) : null};
+}
+function nextCursor({items, cursor}) {
+  return {items, next_cursor: cursor};
+}
+function matchesView(action, view) {
+  switch (view) {
+    case 'discover': return true;
+    case 'mine': return action.mine;
+    case 'participating': return action.joined;
+    case 'saved': return action.saved;
+    case 'personal': return action.mine || action.joined || action.requested || action.saved;
+    default: return false;
+  }
+}
+
+export function createDemoRepository(storage = globalThis.localStorage) {
+  const read = () => {
+    const raw = storage.getItem(STORAGE_KEY);
+    return raw === null ? initialState() : JSON.parse(raw);
+  };
+  const write = (apply) => {
+    const state = read();
+    const value = apply(state, state.actor);
+    storage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return value;
+  };
+
+  return {
+    identity() {
+      const id = read().actor;
+      return {id, label: label(id)};
+    },
+    switchIdentity(id) {
+      if (!label(id)) throw failure(400, 'INVALID_IDENTITY', '请选择一个演示身份');
+      return write(state => { state.actor = id; return {id, label: label(id)}; });
+    },
+    reset() {
+      storage.removeItem(STORAGE_KEY);
+    },
+    listActions({view = 'discover', kind, cursor} = {}) {
+      const state = read();
+      const items = state.actions.map(action => actionView(action, state.actor))
+        .filter(action => (!kind || action.kind === kind) && matchesView(action, view));
+      return timePage(items, cursor);
+    },
+    getAction(id) {
+      const state = read();
+      return actionView(actionById(state, id), state.actor);
+    },
+    createAction({title, summary, kind, mode}) {
+      if (!KINDS.includes(kind) || !JOIN_MODES.includes(mode)) {
+        throw failure(400, 'INVALID_CHOICE', '请选择行动类型与加入方式');
+      }
+      const fields = {title: text(title, 60, true), summary: text(summary, 1000, true), kind, mode};
+      return write((state, actor) => {
+        const id = globalThis.crypto.randomUUID();
+        state.actions.unshift({...fields, id, creator: actor, created_at: new Date().toISOString(),
+          members: {}, reactions: {}, updates: []});
+        return {id};
+      });
+    },
+    setReaction(id, field, value) {
+      if (!['saved', 'interested'].includes(field)) {
+        throw failure(400, 'INVALID_CHOICE', '无效的互动类型');
+      }
+      write((state, actor) => {
+        const action = actionById(state, id);
+        action.reactions[actor] ||= {};
+        action.reactions[actor][field] = Boolean(value);
+      });
+    },
+    join(id) {
+      return write((state, actor) => {
+        const action = actionById(state, id);
+        if (action.creator === actor) throw conflict('不能申请自己发起的行动');
+        const current = action.members[actor];
+        if (current?.status === 'rejected') throw conflict('此申请未通过，暂不能再次提交');
+        const membership = current || {
+          request_id: globalThis.crypto.randomUUID(), status: action.mode === JOIN_MODES[0] ? 'active' : 'pending'
+        };
+        action.members[actor] = membership;
+        return {...membership};
+      });
+    },
+    leave(id, requestId) {
+      write((state, actor) => {
+        const action = actionById(state, id);
+        const current = action.members[actor];
+        if (!current) return;
+        if (current.request_id !== requestId || current.status === 'rejected') throw conflict();
+        delete action.members[actor];
+      });
+    },
+    getRequests(id, cursor) {
+      const state = read();
+      const action = actionById(state, id);
+      requireAccess(action.creator === state.actor);
+      const items = Object.entries(action.members).filter(([, request]) => request.status === 'pending')
+        .map(([user_id, request]) => ({user_id, ...request, display_label: label(user_id)}));
+      return nextCursor(timePage(items, cursor));
+    },
+    review(id, user, requestId, status) {
+      if (!['active', 'rejected'].includes(status)) {
+        throw failure(400, 'INVALID_CHOICE', '请选择同意或拒绝');
+      }
+      return write((state, actor) => {
+        const action = actionById(state, id);
+        requireAccess(action.creator === actor);
+        const current = Object.hasOwn(action.members, user) ? action.members[user] : null;
+        if (!current || current.request_id !== requestId || !['pending', status].includes(current.status)) throw conflict();
+        current.status = status;
+        return {...current};
+      });
+    },
+    getUpdates(id, cursor) {
+      const state = read();
+      const action = actionById(state, id);
+      requireAccess(allowed(action, state.actor));
+      return timePage(action.updates, cursor);
+    },
+    addUpdate(id, content) {
+      const note = text(content, 500, true);
+      return write((state, actor) => {
+        const action = actionById(state, id);
+        requireAccess(allowed(action, actor));
+        const item = {id: globalThis.crypto.randomUUID(), text: note, by: label(actor)};
+        action.updates.unshift(item);
+        return item;
+      });
+    },
+    getProfile() {
+      const state = read();
+      return state.profiles[state.actor];
+    },
+    saveProfile({name, bio = '', interests = ''}) {
+      const profile = {name: text(name, 30, true), bio: text(bio, 300), interests: text(interests, 500), visibility: '仅自己'};
+      return write((state, actor) => {
+        state.profiles[actor] = profile;
+        return profile;
+      });
+    },
+    getPublishedInterest() {
+      const state = read();
+      return {content: state.interests[state.actor]?.content || ''};
+    },
+    publishInterest(content) {
+      const value = text(content, 500, true);
+      return write((state, actor) => {
+        const id = state.interests[actor]?.id || globalThis.crypto.randomUUID();
+        state.interests[actor] = {id, content: value};
+        return {content: value};
+      });
+    },
+    withdrawInterest() {
+      write((state, actor) => { delete state.interests[actor]; });
+    },
+    listInterests(cursor) {
+      const state = read();
+      const items = Object.entries(state.interests).filter(([actor]) => actor !== state.actor)
+        .map(([, {id, content}]) => ({id, content}));
+      return nextCursor(timePage(items, cursor));
+    },
+    getShares() {
+      const state = read();
+      return state.shares[state.actor];
+    },
+    addShare(content) {
+      const note = text(content, 500, true);
+      write((state, actor) => {
+        state.shares[actor].unshift({id: globalThis.crypto.randomUUID(), text: note});
+      });
+    },
+    removeShare(id) {
+      write((state, actor) => {
+        state.shares[actor] = state.shares[actor].filter(item => item.id !== id);
+      });
+    }
+  };
+}

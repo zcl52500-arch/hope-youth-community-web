@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f3f8fa">
+  <meta name="description" content="HOPE 学堂青年成长共同体网页体验版">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>HOPE 学堂 · 青年成长共同体 · 体验版</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/hope-192.png">
+  <link rel="apple-touch-icon" href="./icons/hope-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#content">跳到内容</a>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="#home"><img src="./icons/hope-192.png" alt="" width="44" height="44"><span><strong>HOPE 学堂</strong><small>青年成长共同体 · 体验版</small></span></a>
+      <div class="account"><span class="demo-label">本地演示</span><label for="identity">体验身份</label><select id="identity"></select></div>
+    </div>
+  </header>
+  <div class="wrap">
+    <nav aria-label="主要导航" class="nav">
+      <a href="#home" data-route="home">正在发生</a><a href="#partners" data-route="partners">认识伙伴</a><a href="#actions" data-route="actions">一起行动</a><a href="#profile" data-route="profile">我的空间</a>
+    </nav>
+    <div id="update" class="status" hidden>新版已准备好。<button id="apply-update" type="button">更新应用</button></div>
+    <p id="offline" class="status" hidden>当前离线。已缓存的页面和本机演示数据仍可使用。</p>
+    <p id="message" class="status" role="status" hidden></p>
+    <details class="status" open>
+      <summary><strong>第一次体验</strong></summary>
+      <p>选择右上方的体验身份，以小林发起一个需要审批的行动。切换到阿禾申请加入，再切回小林同意。阿禾加入后可以留下进展，也可以退出。</p>
+      <p>所有身份和数据均为本机模拟，不支持真实跨设备协作。请只填写虚构内容。</p>
+    </details>
+    <main id="content" tabindex="-1"></main>
+    <footer><span>数据仅保存在当前浏览器。请只使用虚构内容。</span><div><button id="install" class="link" type="button" hidden>安装应用</button><button id="reset" class="link" type="button">重置演示数据</button></div></footer>
+  </div>
+  <dialog id="reset-dialog" aria-labelledby="reset-title">
+    <form method="dialog"><h2 id="reset-title">重置演示数据？</h2><p>这会清除当前浏览器中所有体验身份的更改，并恢复初始示例。</p><div class="buttons"><button value="cancel" autofocus>取消</button><button class="primary" value="reset">确认重置</button></div></form>
+  </dialog>
+  <noscript>请在浏览器中启用 JavaScript 后打开本应用。</noscript>
+</body>
+</html>
