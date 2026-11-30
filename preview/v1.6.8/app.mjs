@@ -703,7 +703,6 @@ function memberPage(id, view) {
     card(text('你已屏蔽这位成员。'), button('解除屏蔽', () => changeAndRender(
       () => repository.unblockMember(id, actor), '已解除屏蔽。'))));
   const person = repository.getPublicMember(id);
-  if (view === 'growth') return growthTrail(offerType);
   if (view === 'offers') return node('section', {}, title(person.name + '的公开表达',
     back(memberUrl(id))), publicOffers(id, true));
   if (view === 'actions') {
@@ -1043,6 +1042,7 @@ function growthTrail(id) {
 }
 
 function profile(view, offerType) {
+  if (view === 'growth') return growthTrail(offerType);
   const {id: actor, label} = repository.identity();
   if (view === 'offers') return node('section', {}, title('我的表达', back('#profile')), ownOffers(actor, offerType));
   if (view === 'publication') return node('section', {}, title('公开介绍', back('#profile')),
