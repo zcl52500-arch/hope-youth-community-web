@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "HOPE 学堂 · 青年成长共同体 · V1.6.6 预览",
+  "short_name": "HOPE 学堂",
+  "lang": "zh-Hans",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#f8fbfd",
+  "background_color": "#f8fbfd",
+  "icons": [
+    {"src": "./icons/hope-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "./icons/hope-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}
