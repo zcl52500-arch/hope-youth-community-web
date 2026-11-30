@@ -10,11 +10,13 @@ export function opportunityView(current, {node, text, link, card, button, naviga
   };
   const demo = text('演示机会 · 仅用于体验，无法真实报名','op-note');
   const href = id => '#opportunity/' + id;
-  const shareOpportunity = row => {
+  const shareOpportunity = (row, showStatus = false) => {
     const url = new URL(location.pathname + href(row.id), location.origin).href;
     const manual = node('input',{'aria-label':'机会分享链接',value:url,readonly:'',hidden:''});
     const fallback = node('p',{hidden:'',role:'status'},'无法自动复制，请长按下方链接手动复制。');
-    return node('details',{},node('summary',{},'分享机会'),
+    return node('details',{class:'op-share'},node('summary',{},
+      showStatus ? node('span',{class:'op-note'},'演示 · ' + opportunityStatuses[row.status]) : null,
+      node('span',{class:'op-share-label'},showStatus ? '分享' : '分享机会')),
       text('在微信中，点右上角 ⋯，选择发送给朋友或分享到朋友圈。也可以复制链接后转发。'),
       text('对方可以直接打开这条演示机会，无法真实报名。','op-note'),
       button('复制链接',async () => {
@@ -33,7 +35,7 @@ export function opportunityView(current, {node, text, link, card, button, naviga
     text(row.value,'op-value'),node('h3',{},link(row.title,href(row.id))),
     text(row.description,'op-task'),
     text([row.requirements,row.time,row.capacity].filter(Boolean).join(' · '),'op-meta'),
-    text('演示 · ' + opportunityStatuses[row.status],'op-note'));
+    shareOpportunity(row, true));
   const list = rows => rows.length ? node('div',{class:'op-list'},rows.map(tile)) : text('没有找到符合条件的机会。','muted');
   const section = (label,rows) => node('section',{class:'op-section'},node('h2',{},label),list(rows));
 

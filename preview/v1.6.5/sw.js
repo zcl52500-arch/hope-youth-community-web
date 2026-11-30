@@ -1,6 +1,6 @@
 const scope = new URL(self.registration.scope);
 const cachePrefix = 'hope-pwa:' + scope.pathname + ':';
-const cacheName = cachePrefix + '6daddc424e2903fc';
+const cacheName = cachePrefix + '378890f5ecfe887b';
 const shell = [
   'index.html', 'styles.css', 'app.mjs', 'feedback.mjs', 'opportunities.mjs', 'opportunity-view.mjs', 'action-state.mjs', 'data.mjs', 'expressions.mjs', 'attachments.mjs', 'connections.mjs', 'social.mjs', 'messages.mjs', 'practice.mjs', 'pwa.mjs', 'manifest.webmanifest',
   'icons/hope-192.png', 'icons/hope-512.png', 'brand/hope-logo.png'
