@@ -17,7 +17,8 @@ export function opportunityView(current, {node, text, link, card, button, naviga
     return node('details',{class:'op-share'},node('summary',{},
       showStatus ? node('span',{class:'op-note'},'演示 · ' + opportunityStatuses[row.status]) : null,
       node('span',{class:'op-share-label'},showStatus ? '分享' : '分享机会')),
-      text('在微信中，点右上角 ⋯，选择发送给朋友或分享到朋友圈。也可以复制链接后转发。'),
+      showStatus ? text('复制这条机会的链接后，可粘贴到微信转发。使用微信右上角菜单前，请先打开机会详情。')
+        : text('在微信中，点右上角 ⋯，选择发送给朋友或分享到朋友圈。也可以复制链接后转发。'),
       text('对方可以直接打开这条演示机会，无法真实报名。','op-note'),
       button('复制链接',async () => {
         try {
