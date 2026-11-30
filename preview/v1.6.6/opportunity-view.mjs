@@ -14,11 +14,10 @@ export function opportunityView(current, {node, text, link, card, button, naviga
     const url = new URL(location.pathname + href(row.id), location.origin).href;
     const manual = node('input',{'aria-label':'机会分享链接',value:url,readonly:'',hidden:''});
     const fallback = node('p',{hidden:'',role:'status'},'无法自动复制，请长按下方链接手动复制。');
-    return node('details',{class:'op-share'},node('summary',{},
-      showStatus ? node('span',{class:'op-note'},'演示 · ' + opportunityStatuses[row.status]) : null,
-      node('span',{class:'op-share-label'},showStatus ? '分享' : '分享机会')),
-      showStatus ? text('复制这条机会的链接后，可粘贴到微信转发。使用微信右上角菜单前，请先打开机会详情。')
-        : text('在微信中，点右上角 ⋯，选择发送给朋友或分享到朋友圈。也可以复制链接后转发。'),
+    const payload = {title: row.title, text: 'HOPE 学堂 · 演示机会', url};
+    const panel = node('div',{hidden:''},
+      showStatus ? text('复制单条链接后，可粘贴到微信。也可以打开机会详情，再使用微信右上角菜单。')
+        : text('在微信中，可用右上角菜单发送给朋友或分享到朋友圈。'),
       text('对方可以直接打开这条演示机会，无法真实报名。','op-note'),
       button('复制链接',async () => {
         try {
@@ -31,6 +30,26 @@ export function opportunityView(current, {node, text, link, card, button, naviga
           manual.select();
         }
       }),fallback,manual);
+    function showOptions() {
+      panel.hidden = !panel.hidden;
+      options.setAttribute('aria-expanded', String(!panel.hidden));
+    }
+    const share = button(showStatus ? '分享' : '分享机会',async () => {
+      try {
+        if (typeof navigator.share === 'function' &&
+            (typeof navigator.canShare !== 'function' || navigator.canShare(payload))) {
+          await navigator.share(payload);
+          return;
+        }
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+      if (panel.hidden) showOptions();
+    },{class:'op-share-label'});
+    const options = button('分享选项',showOptions,{'aria-expanded':'false',class:'op-share-options'});
+    return node('div',{class:'op-share'},node('div',{class:'op-share-bar'},
+      showStatus ? node('span',{class:'op-note'},'演示 · ' + opportunityStatuses[row.status]) : null,
+      share,options),panel);
   };
   const tile = row => node('article',{class:'card op-card'},
     text(row.value,'op-value'),node('h3',{},link(row.title,href(row.id))),

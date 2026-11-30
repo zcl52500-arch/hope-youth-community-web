@@ -232,9 +232,11 @@ button:disabled, button.primary:disabled, button[aria-pressed=true]:disabled {
 .op-intro h1{font-size:clamp(1.6rem,4vw,2.6rem)}
 .op-note{font-size:.875rem;color:var(--muted)}
 .op-share { min-width: 0; }
-.op-share summary { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 44px; cursor: pointer; list-style: none; }
-.op-share summary::-webkit-details-marker { display: none; }
-.op-share-label { color: var(--ink); text-decoration: underline; text-underline-offset: .18em; }
+.op-share-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem; }
+.op-share-bar .op-note { margin-inline-end: auto; }
+.op-share-bar button { min-height: 44px; margin: 0; padding: .35rem .4rem; border-color: transparent; background: transparent; color: var(--ink); }
+.op-share-bar .op-share-label { text-decoration: underline; text-underline-offset: .18em; }
+.op-share-bar .op-share-options { font-size: .82rem; color: var(--muted); }
 .op-share input { max-width: 100%; }
 .scene-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.55rem}
 .scene-grid a{min-width:0;min-height:72px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.3rem;text-align:center;background:var(--white);padding:.5rem .25rem;border:1px solid var(--line);border-radius:var(--radius-control);font-weight:650;font-size:clamp(.74rem,2.8vw,1rem);text-decoration:none}
